@@ -15,9 +15,11 @@
 # avec ce programme. Si non, voir <https://www.gnu.org/licenses/>.
 
 import socket
+import ssl
 import subprocess
 import os
 import re
+import platform
 import threading
 import time
 from queue import Queue
@@ -55,9 +57,79 @@ def port_scan_worker():
         finally:
             scan_state["port_queue"].task_done()
 
-def get_banner(ip, port, use_tor):
-    # ... (le contenu de la fonction get_banner reste identique)
-    pass # Placeholder - la fonction est longue et ne change pas
+def parse_banner_text(raw_bytes, port):
+    """Nettoie et formate la réponse brute reçue d'un service."""
+    if not raw_bytes:
+        return "Port ouvert (aucune bannière explicite reçue)"
+    
+    decoded = raw_bytes.decode('utf-8', errors='replace').replace('\r', '').strip()
+    
+    # Pour les services HTTP / HTTPS, chercher l'en-tête Server
+    if port in (80, 443, 8080, 8443, 8000):
+        for line in decoded.split('\n'):
+            if line.lower().startswith('server:'):
+                return line.strip()
+        first_line = decoded.split('\n')[0].strip()
+        return first_line if first_line else "Service Web actif"
+    
+    # Pour les autres services (SSH, FTP, SMTP, etc.), prendre la première ligne
+    first_line = decoded.split('\n')[0].strip()
+    return first_line[:120] if first_line else "Port ouvert (données binaires)"
+
+def get_banner(ip, port, use_tor=False):
+    """
+    Récupère la bannière du service sur le port spécifié.
+    Prend en charge les protocoles à bannière automatique (SSH, FTP, SMTP)
+    et les requêtes interactives (HTTP, HTTPS).
+    """
+    timeout = 6 if use_tor else 2
+    try:
+        with utils.create_socket(use_tor) as s:
+            s.settimeout(timeout)
+
+            # Gestion TLS pour HTTPS
+            if port in (443, 8443):
+                ctx = ssl.create_default_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                try:
+                    with ctx.wrap_socket(s, server_hostname=ip) as ss:
+                        ss.connect((ip, port))
+                        ss.sendall(b"HEAD / HTTP/1.1\r\nHost: " + ip.encode() + b"\r\nUser-Agent: BlackPyReconX/1.0\r\nConnection: close\r\n\r\n")
+                        data = ss.recv(1024)
+                        return parse_banner_text(data, port)
+                except Exception as e:
+                    return f"SSL/TLS actif ({e.__class__.__name__})"
+
+            s.connect((ip, port))
+
+            # Sonde HTTP
+            if port in (80, 8080, 8000):
+                s.sendall(b"HEAD / HTTP/1.1\r\nHost: " + ip.encode() + b"\r\nUser-Agent: BlackPyReconX/1.0\r\nConnection: close\r\n\r\n")
+                data = s.recv(1024)
+                return parse_banner_text(data, port)
+
+            # Protocoles textuels avec bannière spontanée
+            raw_data = b""
+            try:
+                raw_data = s.recv(1024)
+            except socket.timeout:
+                pass
+
+            # Si aucune réponse spontanée, envoyer une sollicitation générique
+            if not raw_data:
+                try:
+                    s.sendall(b"\r\n\r\n")
+                    raw_data = s.recv(1024)
+                except Exception:
+                    pass
+
+            return parse_banner_text(raw_data, port)
+
+    except socket.timeout:
+        return "Délai d'attente dépassé (timeout)"
+    except Exception as e:
+        return f"Connexion fermée ({e.__class__.__name__})"
 
 def banner_grab_worker():
     while scan_state["running"] and not scan_state["banner_queue"].empty():
@@ -68,8 +140,31 @@ def banner_grab_worker():
         scan_state["banner_queue"].task_done()
 
 def get_os_from_ttl(ip):
-    # ... (le contenu de la fonction get_os_from_ttl reste identique)
-    pass # Placeholder
+    """
+    Estime le système d'exploitation cible à partir du TTL d'un paquet ICMP Echo.
+    Supporte Windows et Linux/macOS de manière robuste.
+    """
+    is_windows = platform.system().lower() == 'windows'
+    cmd = ['ping', '-n', '1', '-w', '1000', ip] if is_windows else ['ping', '-c', '1', '-W', '1', ip]
+    
+    try:
+        res = subprocess.run(cmd, capture_output=True, timeout=3)
+        stdout = res.stdout.decode('cp850', errors='ignore') if is_windows else res.stdout.decode('utf-8', errors='ignore')
+        
+        match = re.search(r'ttl[=:]\s*(\d+)', stdout, re.IGNORECASE)
+        if match:
+            ttl = int(match.group(1))
+            if ttl <= 64:
+                return f"Linux / Unix / Android (TTL initial estimé: 64, reçu: {ttl})"
+            elif ttl <= 128:
+                return f"Windows (TTL initial estimé: 128, reçu: {ttl})"
+            elif ttl <= 255:
+                return f"Équipement réseau / Cisco / Solaris (TTL initial estimé: 255, reçu: {ttl})"
+            else:
+                return f"Inconnu (TTL reçu: {ttl})"
+        return "Non déterminé (aucun TTL reçu ou hôte ne répondant pas au ping)"
+    except Exception as e:
+        return f"Non disponible ({e.__class__.__name__})"
 
 def start_scan(target, use_tor=False):
     global scan_state

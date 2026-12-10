@@ -2,29 +2,77 @@
 {% block title %}Gestion des Rapports{% endblock %}
 
 {% block content %}
-<h1 class="h2">Gestion des Rapports</h1>
-<p>Visualisez, téléchargez ou supprimez les rapports d'audit générés.</p>
+<div class="mb-4">
+    <h1 class="h3 fw-bold mb-1">Gestion des Rapports</h1>
+    <p class="text-body-secondary mb-0">Filtrez, prévisualisez, téléchargez en ZIP ou supprimez vos rapports d'audit.</p>
+</div>
 
-<div class="card mt-4">
+<div class="card">
     <div class="card-body">
-        <div class="d-flex justify-content-between align-items-center mb-3">
-            <h5 class="card-title fw-bold mb-0">Rapports Disponibles</h5>
-            <div class="d-flex align-items-center">
-                <button class="btn btn-sm btn-danger me-2" id="delete-selected-reports" disabled>Supprimer la sélection</button>
-                <button class="btn btn-sm btn-success me-2" id="download-selected-reports" disabled>Télécharger la sélection</button>
-                <button class="btn btn-sm btn-outline-primary" id="refresh-reports"><i class="bi bi-arrow-clockwise"></i> Actualiser</button>
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <div class="btn-group btn-group-sm" role="group" aria-label="Filtre par format">
+                <button type="button" class="btn btn-outline-info active" data-ext-filter="all">Tous</button>
+                <button type="button" class="btn btn-outline-info" data-ext-filter="pdf">PDF</button>
+                <button type="button" class="btn btn-outline-info" data-ext-filter="html">HTML</button>
+                <button type="button" class="btn btn-outline-info" data-ext-filter="txt">TXT</button>
+            </div>
+            <div class="d-flex flex-wrap align-items-center gap-2">
+                <button class="btn btn-sm btn-danger" id="delete-selected-reports" disabled>
+                    <i class="bi bi-trash me-1"></i> Supprimer
+                </button>
+                <button class="btn btn-sm btn-success" id="download-selected-reports" disabled>
+                    <i class="bi bi-file-earmark-zip me-1"></i> Télécharger ZIP
+                </button>
+                <button class="btn btn-sm btn-outline-secondary" id="refresh-reports">
+                    <i class="bi bi-arrow-clockwise"></i> Actualiser
+                </button>
             </div>
         </div>
-        <div class="mb-3 d-flex align-items-center">
-            <input type="text" id="report-search-input" class="form-control me-2" placeholder="Rechercher un rapport...">
-            <div class="form-check">
-                <input class="form-check-input" type="checkbox" id="select-all-reports">
-                <label class="form-check-label fw-bold" for="select-all-reports">Tout sélectionner</label>
+
+        <div class="row g-2 align-items-center mb-3">
+            <div class="col-md-9">
+                <input type="text" id="report-search-input" class="form-control form-control-sm" placeholder="Rechercher par nom ou session...">
+            </div>
+            <div class="col-md-3 d-flex justify-content-md-end">
+                <div class="form-check">
+                    <input class="form-check-input" type="checkbox" id="select-all-reports">
+                    <label class="form-check-label small fw-semibold" for="select-all-reports">Tout sélectionner</label>
+                </div>
             </div>
         </div>
-        <ul id="report-list" class="list-group">
-            <li class="list-group-item">Chargement...</li>
-        </ul>
+
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th style="width: 36px;"></th>
+                        <th>Fichier</th>
+                        <th>Format</th>
+                        <th>Taille</th>
+                        <th>Modifié</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="report-list">
+                    <tr><td colspan="6" class="text-center text-body-secondary py-3">Chargement...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+
+<!-- Preview Modal -->
+<div class="modal fade" id="previewModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog modal-xl modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title fw-bold" id="previewModalTitle">Aperçu du rapport</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Fermer"></button>
+            </div>
+            <div class="modal-body p-0" style="height: 75vh;">
+                <iframe id="previewIframe" src="about:blank" style="width: 100%; height: 100%; border: 0;"></iframe>
+            </div>
+        </div>
     </div>
 </div>
 {% endblock %}
@@ -38,181 +86,194 @@ document.addEventListener('DOMContentLoaded', function() {
     const selectAllCheckbox = document.getElementById('select-all-reports');
     const deleteSelectedBtn = document.getElementById('delete-selected-reports');
     const downloadSelectedBtn = document.getElementById('download-selected-reports');
+    const previewModal = new bootstrap.Modal(document.getElementById('previewModal'));
+    const previewIframe = document.getElementById('previewIframe');
+    const previewModalTitle = document.getElementById('previewModalTitle');
 
-    async function loadReports() {
-        reportList.innerHTML = '<li class="list-group-item">Chargement des rapports...</li>';
-        deleteSelectedBtn.disabled = true;
-        downloadSelectedBtn.disabled = true;
+    let allReportsData = [];
+    let activeExtFilter = 'all';
+
+    function renderReports() {
+        const query = searchInput.value.trim().toLowerCase();
+        const filtered = allReportsData.filter(item => {
+            const extOk = activeExtFilter === 'all' || item.ext === activeExtFilter;
+            const searchOk = !query || item.path.toLowerCase().includes(query);
+            return extOk && searchOk;
+        });
+
+        reportList.innerHTML = '';
         selectAllCheckbox.checked = false;
 
-        try {
-            const response = await fetch('/api/reports');
-            const files = await response.json();
-            if (!response.ok) throw new Error(files.error || 'Erreur inconnue');
+        if (filtered.length === 0) {
+            reportList.innerHTML = '<tr><td colspan="6" class="text-center text-body-secondary py-3">Aucun rapport correspondant.</td></tr>';
+            updateBulkActionButtons();
+            return;
+        }
 
-            reportList.innerHTML = ''; // Clear list
+        const badgeMap = { pdf: 'bg-danger', html: 'bg-info text-dark', txt: 'bg-secondary' };
 
-            if (files.length === 0) {
-                reportList.innerHTML = '<li class="list-group-item">Aucun rapport trouvé.</li>';
-                return;
-            }
+        filtered.forEach(item => {
+            const tr = document.createElement('tr');
 
-            files.forEach(file => {
-                const li = document.createElement('li');
-                li.className = 'list-group-item d-flex justify-content-between align-items-center';
-                
-                const leftGroup = document.createElement('div');
-                leftGroup.className = 'd-flex align-items-center';
+            const tdCheck = document.createElement('td');
+            const cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.className = 'form-check-input report-checkbox';
+            cb.value = item.path;
+            cb.addEventListener('change', updateBulkActionButtons);
+            tdCheck.appendChild(cb);
 
-                const checkbox = document.createElement('input');
-                checkbox.type = 'checkbox';
-                checkbox.className = 'form-check-input me-2 report-checkbox';
-                checkbox.value = file;
-                checkbox.addEventListener('change', updateBulkActionButtons);
-                leftGroup.appendChild(checkbox);
+            const tdPath = document.createElement('td');
+            tdPath.className = 'fw-medium';
+            tdPath.textContent = item.path;
 
-                const fileName = document.createElement('span');
-                fileName.textContent = file;
-                leftGroup.appendChild(fileName);
-                li.appendChild(leftGroup);
+            const tdExt = document.createElement('td');
+            const badge = document.createElement('span');
+            badge.className = `badge ${badgeMap[item.ext] || 'bg-secondary'} text-uppercase`;
+            badge.textContent = item.ext || 'file';
+            tdExt.appendChild(badge);
 
-                const buttonGroup = document.createElement('div');
-                
-                const openButton = document.createElement('a');
-                openButton.href = `/view/report/${file}`;
-                openButton.target = '_blank';
-                openButton.className = 'btn btn-sm btn-outline-secondary me-2';
-                openButton.textContent = 'Ouvrir';
-                buttonGroup.appendChild(openButton);
+            const tdSize = document.createElement('td');
+            tdSize.textContent = window.formatBytes(item.size);
 
-                const downloadButton = document.createElement('a');
-                downloadButton.href = `/download/${file}`;
-                downloadButton.className = 'btn btn-sm btn-outline-success me-2';
-                downloadButton.textContent = 'Télécharger';
-                buttonGroup.appendChild(downloadButton);
+            const tdDate = document.createElement('td');
+            tdDate.className = 'text-body-secondary small';
+            tdDate.textContent = item.modified;
 
-                const deleteButton = document.createElement('button');
-                deleteButton.className = 'btn btn-sm btn-outline-danger';
-                deleteButton.textContent = 'Supprimer';
-                deleteButton.onclick = () => deleteReport([file]); // Pass as array for consistency
-                buttonGroup.appendChild(deleteButton);
+            const tdActions = document.createElement('td');
+            tdActions.className = 'text-end text-nowrap';
 
-                li.appendChild(buttonGroup);
-                reportList.appendChild(li);
+            const previewBtn = document.createElement('button');
+            previewBtn.className = 'btn btn-sm btn-outline-info me-1';
+            previewBtn.title = 'Aperçu';
+            previewBtn.innerHTML = '<i class="bi bi-eye"></i>';
+            previewBtn.addEventListener('click', () => {
+                previewModalTitle.textContent = item.name;
+                previewIframe.src = `/view/report/${encodeURI(item.path)}`;
+                previewModal.show();
             });
-            updateBulkActionButtons(); // Initial update after loading
+
+            const downloadLink = document.createElement('a');
+            downloadLink.href = `/download/${encodeURI(item.path)}`;
+            downloadLink.className = 'btn btn-sm btn-outline-success me-1';
+            downloadLink.title = 'Télécharger';
+            downloadLink.innerHTML = '<i class="bi bi-download"></i>';
+
+            const delBtn = document.createElement('button');
+            delBtn.className = 'btn btn-sm btn-outline-danger';
+            delBtn.title = 'Supprimer';
+            delBtn.innerHTML = '<i class="bi bi-trash"></i>';
+            delBtn.addEventListener('click', () => deleteReport([item.path]));
+
+            tdActions.append(previewBtn, downloadLink, delBtn);
+            tr.append(tdCheck, tdPath, tdExt, tdSize, tdDate, tdActions);
+            reportList.appendChild(tr);
+        });
+
+        updateBulkActionButtons();
+    }
+
+    async function loadReports() {
+        reportList.innerHTML = '<tr><td colspan="6" class="text-center text-body-secondary py-3">Chargement des rapports...</td></tr>';
+        try {
+            const response = await fetch('/api/reports?details=1');
+            const data = await response.json();
+            if (!response.ok) throw new Error(data.error || 'Erreur inconnue');
+            allReportsData = data;
+            renderReports();
         } catch (error) {
-            reportList.innerHTML = `<li class="list-group-item text-danger">Erreur: ${error.message}</li>`;
+            reportList.innerHTML = '';
+            const tr = document.createElement('tr');
+            const td = document.createElement('td');
+            td.colSpan = 6;
+            td.className = 'text-danger text-center py-3';
+            td.textContent = `Erreur : ${error.message}`;
+            tr.appendChild(td);
+            reportList.appendChild(tr);
+            window.showToast(error.message, 'danger');
         }
     }
 
     function updateBulkActionButtons() {
-        const checkedCheckboxes = document.querySelectorAll('.report-checkbox:checked');
-        const hasSelection = checkedCheckboxes.length > 0;
-        deleteSelectedBtn.disabled = !hasSelection;
-        downloadSelectedBtn.disabled = !hasSelection;
+        const count = document.querySelectorAll('.report-checkbox:checked').length;
+        deleteSelectedBtn.disabled = count === 0;
+        downloadSelectedBtn.disabled = count === 0;
     }
 
     selectAllCheckbox.addEventListener('change', function() {
-        const checkboxes = document.querySelectorAll('.report-checkbox');
-        checkboxes.forEach(checkbox => {
-            checkbox.checked = this.checked;
+        document.querySelectorAll('.report-checkbox').forEach(cb => {
+            cb.checked = this.checked;
         });
         updateBulkActionButtons();
     });
 
-    async function deleteReport(filenames) {
-        if (!confirm(`Êtes-vous sûr de vouloir supprimer ${filenames.length > 1 ? 'les fichiers sélectionnés' : 'le fichier ' + filenames[0]} ?`)) return;
+    document.querySelectorAll('[data-ext-filter]').forEach(btn => {
+        btn.addEventListener('click', function() {
+            document.querySelectorAll('[data-ext-filter]').forEach(b => b.classList.remove('active'));
+            this.classList.add('active');
+            activeExtFilter = this.getAttribute('data-ext-filter');
+            renderReports();
+        });
+    });
 
+    searchInput.addEventListener('input', renderReports);
+
+    async function deleteReport(filenames) {
+        if (!confirm(`Confirmer la suppression de ${filenames.length} élément(s) ?`)) return;
         try {
-            const response = await fetch('/api/report/delete', { // This endpoint will need to be updated for bulk
+            const response = await fetch('/api/report/delete', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ filenames: filenames }) // Send list of filenames
+                body: JSON.stringify({ filenames: filenames })
             });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Erreur inconnue');
-            
-            alert(data.message);
-            loadReports(); // Refresh list
+            window.showToast(data.message, 'success');
+            loadReports();
         } catch (error) {
-            alert(`Erreur lors de la suppression: ${error.message}`);
+            window.showToast(`Erreur : ${error.message}`, 'danger');
         }
     }
 
     deleteSelectedBtn.addEventListener('click', () => {
-        const checkedCheckboxes = document.querySelectorAll('.report-checkbox:checked');
-        const filenamesToDelete = Array.from(checkedCheckboxes).map(cb => cb.value);
-        if (filenamesToDelete.length > 0) {
-            deleteReport(filenamesToDelete);
-        }
+        const selected = Array.from(document.querySelectorAll('.report-checkbox:checked')).map(cb => cb.value);
+        if (selected.length > 0) deleteReport(selected);
     });
 
     downloadSelectedBtn.addEventListener('click', async () => {
-        const checkedCheckboxes = document.querySelectorAll('.report-checkbox:checked');
-        const filenamesToDownload = Array.from(checkedCheckboxes).map(cb => cb.value);
-        if (filenamesToDownload.length === 0) return;
+        const selected = Array.from(document.querySelectorAll('.report-checkbox:checked')).map(cb => cb.value);
+        if (selected.length === 0) return;
 
+        downloadSelectedBtn.disabled = true;
         try {
-            // New endpoint for bulk download
             const response = await fetch('/api/reports/bulk_download', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ filenames: filenamesToDownload })
+                body: JSON.stringify({ filenames: selected })
             });
-
             if (!response.ok) {
-                const errorData = await response.json();
-                throw new Error(errorData.error || 'Erreur inconnue lors du téléchargement groupé.');
+                const err = await response.json();
+                throw new Error(err.error || 'Erreur lors du téléchargement groupé.');
             }
-
-            // Trigger file download
             const blob = await response.blob();
-            const contentDisposition = response.headers.get('Content-Disposition');
-            let filename = 'reports.zip';
-            if (contentDisposition) {
-                const filenameMatch = contentDisposition.match(/filename="?([^"]+)"?/);
-                if (filenameMatch && filenameMatch[1]) {
-                    filename = filenameMatch[1];
-                }
-            }
-            
             const url = window.URL.createObjectURL(blob);
             const a = document.createElement('a');
-            a.style.display = 'none';
             a.href = url;
-            a.download = filename;
+            a.download = 'blackpyreconx_reports.zip';
             document.body.appendChild(a);
             a.click();
+            a.remove();
             window.URL.revokeObjectURL(url);
-            alert(`Succès : ${filenamesToDownload.length} rapports téléchargés dans "${filename}".`);
-
+            window.showToast(`${selected.length} rapport(s) téléchargé(s) en ZIP.`, 'success');
         } catch (error) {
-            alert(`Erreur lors du téléchargement groupé: ${error.message}`);
+            window.showToast(error.message, 'danger');
+        } finally {
+            updateBulkActionButtons();
         }
     });
 
-
-    function filterReports() {
-        const filter = searchInput.value.toUpperCase();
-        const items = reportList.getElementsByTagName('li');
-        for (let i = 0; i < items.length; i++) {
-            // Find the span containing the filename within the leftGroup div
-            const span = items[i].querySelector('.d-flex.align-items-center span');
-            if (span) {
-                const txtValue = span.textContent || span.innerText;
-                if (txtValue.toUpperCase().indexOf(filter) > -1) {
-                    items[i].style.display = "";
-                } else {
-                    items[i].style.display = "none";
-                }
-            }
-        }
-    }
-
-    searchInput.addEventListener('keyup', filterReports);
     refreshButton.addEventListener('click', loadReports);
-    loadReports(); // Initial load
+    loadReports();
 });
 </script>
 {% endblock %}

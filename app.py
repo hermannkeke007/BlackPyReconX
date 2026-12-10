@@ -14,8 +14,15 @@
 # Vous devriez avoir reçu une copie de la Licence publique générale GNU
 # avec ce programme. Si non, voir <https://www.gnu.org/licenses/>.
 
-from flask import Flask, render_template, request, jsonify, send_from_directory, redirect, url_for, flash, get_flashed_messages
+from flask import Flask, render_template, request, jsonify, send_from_directory, send_file, redirect, url_for, flash, get_flashed_messages
 from werkzeug.utils import secure_filename
+from urllib.parse import urlparse
+from concurrent.futures import ThreadPoolExecutor
+import io
+import hmac
+import tempfile
+import zipfile
+import uuid
 import os
 import sys
 import json
@@ -25,6 +32,11 @@ import logging
 import threading 
 import time
 import shutil # Added for robust directory deletion
+import secrets
+from dotenv import load_dotenv, find_dotenv
+
+# Charger les variables d'environnement (.env)
+load_dotenv(find_dotenv())
 
 VERSION = "1.0" # Définir la version ici
 
@@ -41,13 +53,77 @@ from modules.exploit_web import generate_xss_payload, generate_sqli_payload, gen
 
 
 # --- Global State for Brute-force Thread Management ---
-bruteforce_thread = None 
+bruteforce_thread = None
+
+# --- Gestionnaire de tâches asynchrones (Jobs OSINT / Scan / Web) ---
+JOB_EXECUTOR = ThreadPoolExecutor(max_workers=4)
+JOBS_LOCK = threading.Lock()
+JOBS = {} 
 
 
 app = Flask(__name__, static_url_path='/static', static_folder='static')
-app.secret_key = 'super_secret_key' # For development purposes
 
-OUTPUTS_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), 'outputs'))
+# Configuration sécurisée de la clé secrète et des cookies de session
+secret_key = os.getenv('SECRET_KEY')
+if not secret_key or secret_key.strip() in ('super_secret_key', 'remplacez_cette_cle_par_une_chaine_aleatoire_securisee'):
+    logging.warning("SECRET_KEY non configurée ou par défaut dans .env. Génération d'une clé temporaire.")
+    secret_key = secrets.token_hex(32)
+
+app.secret_key = secret_key
+app.config['SESSION_COOKIE_HTTPONLY'] = True
+app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
+app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024  # Limite d'upload à 16 Mo
+app.config['TEMPLATES_AUTO_RELOAD'] = True
+
+ALLOWED_LOGO_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.gif'}
+PROJECT_ROOT = os.path.abspath(os.path.dirname(__file__))
+OUTPUTS_DIR = os.path.abspath(os.path.join(PROJECT_ROOT, 'outputs'))
+
+def _is_safe_path(base_dir: str, target_path: str, allow_base: bool = False) -> bool:
+    """Vérifie de façon robuste que target_path reste à l'intérieur de base_dir."""
+    real_base = os.path.realpath(base_dir)
+    real_target = os.path.realpath(target_path)
+    try:
+        common = os.path.commonpath([real_base, real_target])
+    except ValueError:
+        return False
+    if common != real_base:
+        return False
+    if not allow_base and real_target == real_base:
+        return False
+    return True
+
+@app.before_request
+def optional_web_auth_check():
+    """Authentification HTTP Basic optionnelle si WEB_AUTH_PASSWORD est défini dans .env."""
+    expected_pw = os.getenv('WEB_AUTH_PASSWORD', '').strip()
+    if not expected_pw:
+        return None
+    expected_user = os.getenv('WEB_AUTH_USER', 'admin').strip() or 'admin'
+    auth = request.authorization
+    if not auth or not (
+        hmac.compare_digest(auth.username or '', expected_user)
+        and hmac.compare_digest(auth.password or '', expected_pw)
+    ):
+        return (
+            jsonify({'error': 'Authentification requise.'}),
+            401,
+            {'WWW-Authenticate': 'Basic realm="BlackPyReconX"'},
+        )
+    return None
+
+@app.before_request
+def csrf_origin_check():
+    """Bloque les requêtes mutantes cross-origin (protection CSRF)."""
+    if request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+        origin = request.headers.get('Origin')
+        referer = request.headers.get('Referer')
+        source = origin or referer
+        if source:
+            parsed = urlparse(source)
+            if parsed.netloc and parsed.netloc != request.host:
+                app.logger.warning(f"Requête cross-origin bloquée: source={source}, host={request.host}")
+                return jsonify({'error': 'Requête cross-origin refusée (protection CSRF).'}), 403
 
 @app.context_processor
 def inject_version():
@@ -55,10 +131,22 @@ def inject_version():
 
 @app.after_request
 def add_header(response):
-    """Désactive la mise en cache pour s'assurer que les modifs sont toujours visibles."""
+    """Ajoute les en-têtes de sécurité HTTP et désactive la mise en cache."""
     response.headers['Cache-Control'] = 'no-cache, no-store, must-revalidate'
     response.headers['Pragma'] = 'no-cache'
     response.headers['Expires'] = '0'
+    response.headers['X-Content-Type-Options'] = 'nosniff'
+    response.headers['X-Frame-Options'] = 'SAMEORIGIN'
+    response.headers['Referrer-Policy'] = 'strict-origin-when-cross-origin'
+    response.headers['Permissions-Policy'] = 'geolocation=(), microphone=(), camera=()'
+    response.headers['Content-Security-Policy'] = (
+        "default-src 'self' https://cdn.jsdelivr.net; "
+        "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
+        "img-src 'self' data: https://flagcdn.com; "
+        "font-src 'self' https://cdn.jsdelivr.net; "
+        "object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    )
     return response
 
 
@@ -145,10 +233,12 @@ def _run_enable_monitor_mode(interface):
 @app.route('/api/wireless/monitor_start', methods=['POST'])
 def api_wireless_monitor_start():
     global monitor_mode_thread
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     iface = data.get('iface')
     if not iface:
         return jsonify({'error': 'Nom d\'interface manquant.'}), 400
+    if not wireless.is_valid_interface_name(iface):
+        return jsonify({'error': 'Nom d\'interface invalide.'}), 400
 
     if wireless_status["monitor_mode"]["active"]:
         return jsonify({'message': f"Le mode moniteur est déjà actif sur {wireless_status['monitor_mode']['interface']}."}), 200
@@ -213,12 +303,14 @@ def _run_scan_networks(interface, duration):
 @app.route('/api/wireless/scan_networks', methods=['POST'])
 def api_wireless_scan_networks():
     global scan_thread
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     iface = data.get('iface')
     duration = data.get('duration', 10)
 
     if not iface:
         return jsonify({'error': 'Nom d\'interface manquant.'}), 400
+    if not wireless.is_valid_interface_name(iface):
+        return jsonify({'error': 'Nom d\'interface invalide.'}), 400
 
     if not wireless_status["monitor_mode"]["active"] or wireless_status["monitor_mode"]["interface"] != iface:
         return jsonify({'error': 'L\'interface spécifiée n\'est pas en mode moniteur, ou le mode moniteur n\'est pas actif sur cette interface.'}), 400
@@ -241,7 +333,7 @@ def api_wireless_scan_status():
 @app.route('/run_module', methods=['POST'])
 def run_module():
     """Route générique pour lancer les différents modules."""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     module_name = data.get('module')
     target = data.get('target')
 
@@ -266,28 +358,21 @@ def run_module():
             if os.path.exists(file_to_clear):
                 os.remove(file_to_clear)
 
-        # Pour les modules de scan, on exécute puis on génère un rapport complet
+        # Pour les modules de scan, on exécute dans une session isolée puis on génère un rapport complet
         if module_name in ['osint', 'scan', 'web']:
-            # Créer un répertoire de session pour ce scan
-            session_dir = utils.get_current_session_dir()
+            session_dir = utils.create_session_dir()
 
-            # Préparer la session pour les modules qui en ont besoin
+            # Exécuter le module de scan avec une session HTTP dédiée (thread-safe)
             if module_name == 'osint':
-                osint.session = utils.get_requests_session(force_tor=use_tor_flag)
-                # Shodan API key should be passed to osint module
-                osint.SHODAN_API_KEY = utils.get_api_key('shodan')
-            elif module_name == 'web':
-                exploit_web.session = utils.get_requests_session(force_tor=use_tor_flag)
-
-            # Exécuter le module de scan
-            if module_name == 'osint':
-                osint.run(target, session_dir)
+                req_session = utils.get_requests_session(force_tor=use_tor_flag)
+                osint.run(target, session_dir, req_session=req_session)
                 result_file = 'osint.txt'
             elif module_name == 'scan':
                 scanner.run(target, session_dir, use_tor=use_tor_flag)
                 result_file = 'scan_results.txt'
             elif module_name == 'web':
-                exploit_web.run(target, session_dir)
+                req_session = utils.get_requests_session(force_tor=use_tor_flag)
+                exploit_web.run(target, session_dir, req_session=req_session)
                 result_file = 'web_vulns.txt'
             
             # Lire le résultat brut pour l'afficher directement
@@ -299,9 +384,6 @@ def run_module():
             print(f"[WEB UI] Génération automatique des rapports pour la cible '{target}'")
             txt_file, pdf_file, html_file = reporting.run(target, session_dir)
 
-            # Petite pause pour s'assurer que les fichiers sont bien écrits sur le disque
-            time.sleep(1)
-
             return jsonify({
                 'output': output_content,
                 'txt_file': txt_file, 
@@ -311,7 +393,8 @@ def run_module():
 
         # Pour le module de rapport seul, on ne fait que générer les fichiers
         elif module_name == 'report':
-            txt_file, pdf_file, html_file = reporting.run(target)
+            session_dir = utils.get_current_session_dir()
+            txt_file, pdf_file, html_file = reporting.run(target, session_dir)
             return jsonify({
                 'output': f"Rapports générés : {txt_file}, {pdf_file}, {html_file}",
                 'txt_file': txt_file, 
@@ -345,7 +428,7 @@ def run_module():
 
 @app.route('/dos/start', methods=['POST'])
 def start_dos():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     target = data.get('target')
     port = data.get('port')
     duration = data.get('duration')
@@ -419,7 +502,7 @@ def start_bruteforce_web():
             app.logger.error(f"Erreur lors de l'arrêt de l'attaque précédente: {e}", exc_info=True)
             return jsonify({'error': f"Erreur lors de l'arrêt de l'attaque précédente : {e}"}), 500
 
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     attack_type = data.get('attack_type')
     options = data.get('options')
 
@@ -469,13 +552,6 @@ def stop_bruteforce_web():
 @app.route('/download/<path:filename>')
 def download_file(filename):
     """Permet de télécharger un fichier depuis le dossier outputs."""
-    print(f"--- DEBUG: Tentative de téléchargement ---")
-    print(f"Chemin du dossier (OUTPUTS_DIR): {OUTPUTS_DIR}")
-    print(f"Nom de fichier demandé: {filename}")
-    full_path = os.path.join(OUTPUTS_DIR, filename)
-    print(f"Chemin complet assemblé: {full_path}")
-    print(f"Le fichier existe-t-il ? : {os.path.exists(full_path)}")
-    print(f"-----------------------------------------")
     return send_from_directory(OUTPUTS_DIR, filename, as_attachment=True)
 
 @app.route('/view/report/<path:filename>')
@@ -537,11 +613,15 @@ def configure_report():
         config['engineer_contact'] = request.form.get('engineer_contact', config['engineer_contact'])
         config['engineer_email'] = request.form.get('engineer_email', config['engineer_email'])
 
-        # Gérer le téléversement du logo
+        # Gérer le téléversement du logo (validation stricte de l'extension)
         if 'logo' in request.files:
             file = request.files['logo']
             if file.filename != '':
                 filename = secure_filename(file.filename)
+                ext = os.path.splitext(filename)[1].lower()
+                if ext not in ALLOWED_LOGO_EXTENSIONS:
+                    return jsonify({'error': f"Extension de logo non autorisée ({ext or 'aucune'}). Formats acceptés : PNG, JPG, JPEG, WEBP, GIF."}), 400
+                os.makedirs(UPLOAD_FOLDER, exist_ok=True)
                 logo_path = os.path.join(UPLOAD_FOLDER, filename)
                 file.save(logo_path)
                 config['logo_path'] = logo_path
@@ -577,13 +657,22 @@ def configure_global():
     if request.method == 'POST':
         config = utils.load_config()
         
-        # Mettre à jour les chemins des wordlists
+        # Mettre à jour les chemins des wordlists (restreints au dossier du projet)
         if 'wordlists' not in config:
             config['wordlists'] = {}
-        config['wordlists']['common_paths'] = request.form.get('wordlist_common_paths', config['wordlists'].get('common_paths'))
-        config['wordlists']['darkc0de_usernames'] = request.form.get('wordlist_darkc0de_usernames', config['wordlists'].get('darkc0de_usernames'))
-        config['wordlists']['passwords'] = request.form.get('wordlist_passwords', config['wordlists'].get('passwords'))
-        config['wordlists']['usernames'] = request.form.get('wordlist_usernames', config['wordlists'].get('usernames'))
+        wordlist_fields = {
+            'common_paths': 'wordlist_common_paths',
+            'darkc0de_usernames': 'wordlist_darkc0de_usernames',
+            'passwords': 'wordlist_passwords',
+            'usernames': 'wordlist_usernames',
+        }
+        for key, form_field in wordlist_fields.items():
+            submitted = request.form.get(form_field)
+            if submitted is not None and submitted.strip():
+                candidate = os.path.join(PROJECT_ROOT, submitted.strip())
+                if not _is_safe_path(PROJECT_ROOT, candidate):
+                    return jsonify({'error': f"Chemin de wordlist non autorisé : {submitted}"}), 400
+                config['wordlists'][key] = submitted.strip()
         
         utils.save_config(config)
         return jsonify({'message': 'Configuration globale sauvegardée avec succès.'})
@@ -631,31 +720,285 @@ def bot_status():
 
 # --- ROUTES POUR LA GESTION DES RAPPORTS ---
 
+@app.route('/api/dashboard/stats', methods=['GET'])
+def api_dashboard_stats():
+    """Retourne les KPIs du tableau de bord (rapports, sessions, clés API configurées, derniers rapports)."""
+    try:
+        os.makedirs(OUTPUTS_DIR, exist_ok=True)
+        report_patterns = ('rapport_', 'osint.txt', 'scan_results.txt', 'web_vulns.txt')
+        report_items = []
+        session_count = 0
+
+        for entry in os.listdir(OUTPUTS_DIR):
+            full = os.path.join(OUTPUTS_DIR, entry)
+            if os.path.isdir(full) and entry.startswith('session_'):
+                session_count += 1
+
+        for root, _, files in os.walk(OUTPUTS_DIR):
+            for fname in files:
+                if fname in ('osint.txt', 'scan_results.txt', 'web_vulns.txt') or fname.startswith('rapport_'):
+                    fpath = os.path.join(root, fname)
+                    stat = os.stat(fpath)
+                    rel = os.path.relpath(fpath, OUTPUTS_DIR).replace('\\', '/')
+                    report_items.append({
+                        'path': rel,
+                        'name': fname,
+                        'ext': os.path.splitext(fname)[1].lstrip('.').lower(),
+                        'size': stat.st_size,
+                        'modified': datetime.datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M'),
+                        'mtime': stat.st_mtime,
+                    })
+
+        report_items.sort(key=lambda x: x['mtime'], reverse=True)
+        recent_reports = [{k: v for k, v in item.items() if k != 'mtime'} for item in report_items[:5]]
+
+        api_keys_status = {
+            'shodan': bool(utils.get_api_key('shodan')),
+            'abuseipdb': bool(utils.get_api_key('abuseipdb')),
+            'telegram_bot': bool(utils.get_api_key('telegram_bot_token')),
+            'telegram_chat': bool(utils.get_api_key('telegram_chat_id')),
+        }
+
+        with JOBS_LOCK:
+            active_jobs = sum(1 for j in JOBS.values() if j['status'] in ('queued', 'running'))
+
+        return jsonify({
+            'total_reports': len(report_items),
+            'total_sessions': session_count,
+            'active_jobs': active_jobs,
+            'sniffer_running': sniffer.sniffer_state.get('running', False),
+            'api_keys': api_keys_status,
+            'recent_reports': recent_reports,
+        })
+    except Exception as e:
+        app.logger.error(f"Erreur /api/dashboard/stats: {e}", exc_info=True)
+        return jsonify({'error': str(e)}), 500
+
+
+def _execute_async_job(job_id: str, module_name: str, target: str, use_tor_override=None):
+    """Exécute un module (osint, scan, web) ou un audit complet (full) en arrière-plan."""
+    with JOBS_LOCK:
+        JOBS[job_id]['status'] = 'running'
+        JOBS[job_id]['progress'] = 10
+        JOBS[job_id]['stage'] = f"Initialisation ({'TOR actif' if use_tor_override else 'connexion directe'})..."
+
+    try:
+        config = utils.load_config()
+        use_tor_flag = config.get('use_tor', False) if use_tor_override is None else bool(use_tor_override)
+        session_dir = utils.create_session_dir()
+        output_parts = []
+
+        if module_name == 'full':
+            # Étape 1 : OSINT
+            with JOBS_LOCK:
+                JOBS[job_id]['progress'] = 15
+                JOBS[job_id]['stage'] = "Étape 1/4 : Reconnaissance OSINT & Géolocalisation..."
+            req_session = utils.get_requests_session(force_tor=use_tor_flag)
+            osint.run(target, session_dir, geo_flag=True, req_session=req_session)
+            osint_file = os.path.join(session_dir, 'osint.txt')
+            if os.path.exists(osint_file):
+                with open(osint_file, 'r', encoding='utf-8', errors='replace') as f:
+                    output_parts.append("=== [1/3] RECONNAISSANCE OSINT ===\n" + f.read())
+
+            # Étape 2 : Scan de ports & services
+            with JOBS_LOCK:
+                JOBS[job_id]['progress'] = 45
+                JOBS[job_id]['stage'] = "Étape 2/4 : Scan de ports, bannières & détection OS..."
+            scanner.run(target, session_dir, use_tor=use_tor_flag)
+            scan_file = os.path.join(session_dir, 'scan_results.txt')
+            if os.path.exists(scan_file):
+                with open(scan_file, 'r', encoding='utf-8', errors='replace') as f:
+                    output_parts.append("=== [2/3] SCAN DE PORTS & SERVICES ===\n" + f.read())
+
+            # Étape 3 : Analyse Web
+            with JOBS_LOCK:
+                JOBS[job_id]['progress'] = 70
+                JOBS[job_id]['stage'] = "Étape 3/4 : Analyse de vulnérabilités Web..."
+            exploit_web.run(target, session_dir, req_session=req_session)
+            web_file = os.path.join(session_dir, 'web_vulns.txt')
+            if os.path.exists(web_file):
+                with open(web_file, 'r', encoding='utf-8', errors='replace') as f:
+                    output_parts.append("=== [3/3] ANALYSE WEB ===\n" + f.read())
+
+            output_content = "\n\n".join(output_parts)
+        else:
+            with JOBS_LOCK:
+                JOBS[job_id]['progress'] = 25
+                JOBS[job_id]['stage'] = f"Exécution du module {module_name.upper()}..."
+
+            if module_name == 'osint':
+                req_session = utils.get_requests_session(force_tor=use_tor_flag)
+                osint.run(target, session_dir, req_session=req_session)
+                result_file = 'osint.txt'
+            elif module_name == 'scan':
+                scanner.run(target, session_dir, use_tor=use_tor_flag)
+                result_file = 'scan_results.txt'
+            elif module_name == 'web':
+                req_session = utils.get_requests_session(force_tor=use_tor_flag)
+                exploit_web.run(target, session_dir, req_session=req_session)
+                result_file = 'web_vulns.txt'
+            else:
+                raise ValueError(f"Module asynchrone non supporté : {module_name}")
+
+            output_path = os.path.join(session_dir, result_file)
+            output_content = ""
+            if os.path.exists(output_path):
+                with open(output_path, 'r', encoding='utf-8', errors='replace') as f:
+                    output_content = f.read()
+
+        with JOBS_LOCK:
+            JOBS[job_id]['progress'] = 88
+            JOBS[job_id]['stage'] = "Étape 4/4 : Génération des rapports consolidés (TXT, PDF, HTML)..." if module_name == 'full' else "Génération des rapports (TXT, PDF, HTML)..."
+
+        txt_file, pdf_file, html_file = reporting.run(target, session_dir)
+
+        with JOBS_LOCK:
+            JOBS[job_id].update({
+                'status': 'completed',
+                'progress': 100,
+                'stage': 'Terminé',
+                'use_tor': use_tor_flag,
+                'output': output_content,
+                'txt_file': txt_file,
+                'pdf_file': pdf_file,
+                'html_file': html_file,
+                'finished_at': datetime.datetime.now().strftime('%H:%M:%S'),
+            })
+    except Exception as e:
+        app.logger.error(f"Erreur dans le job asynchrone {job_id} ({module_name}): {e}", exc_info=True)
+        with JOBS_LOCK:
+            JOBS[job_id].update({
+                'status': 'failed',
+                'progress': 100,
+                'stage': 'Erreur',
+                'error': str(e),
+                'finished_at': datetime.datetime.now().strftime('%H:%M:%S'),
+            })
+
+
+@app.route('/api/jobs/start', methods=['POST'])
+def api_jobs_start():
+    """Démarre un scan (osint, scan, web) ou un audit complet (full) en arrière-plan."""
+    data = request.get_json(silent=True) or {}
+    module_name = (data.get('module') or '').strip().lower()
+    target = (data.get('target') or '').strip()
+    use_tor_override = data.get('use_tor', None)
+    if use_tor_override is not None:
+        use_tor_override = bool(use_tor_override)
+
+    if module_name not in ('osint', 'scan', 'web', 'full'):
+        return jsonify({'error': "Module invalide. Modules autorisés : osint, scan, web, full."}), 400
+    if not target:
+        return jsonify({'error': 'La cible ne peut pas être vide.'}), 400
+
+    job_id = uuid.uuid4().hex[:12]
+    with JOBS_LOCK:
+        JOBS[job_id] = {
+            'id': job_id,
+            'module': module_name,
+            'target': target,
+            'use_tor': use_tor_override,
+            'status': 'queued',
+            'progress': 5,
+            'stage': 'En file d\'attente...',
+            'started_at': datetime.datetime.now().strftime('%H:%M:%S'),
+        }
+
+    JOB_EXECUTOR.submit(_execute_async_job, job_id, module_name, target, use_tor_override)
+    return jsonify({'job_id': job_id, 'status': 'queued'}), 202
+
+
+@app.route('/api/jobs/<job_id>', methods=['GET'])
+def api_jobs_status(job_id):
+    """Retourne l'état et les résultats d'un job asynchrone."""
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            return jsonify({'error': 'Tâche introuvable.'}), 404
+        return jsonify(dict(job))
+
+
+@app.route('/api/reports/bulk_download', methods=['POST'])
+def api_reports_bulk_download():
+    """Compresse les rapports sélectionnés dans une archive ZIP en mémoire."""
+    data = request.get_json(silent=True) or {}
+    filenames = data.get('filenames')
+
+    if not filenames or not isinstance(filenames, list):
+        return jsonify({'error': 'La liste de fichiers est manquante ou invalide.'}), 400
+
+    real_outputs_dir = os.path.realpath(OUTPUTS_DIR)
+    memory_zip = io.BytesIO()
+    added_count = 0
+
+    with zipfile.ZipFile(memory_zip, 'w', zipfile.ZIP_DEFLATED) as zf:
+        for filename in filenames:
+            if not isinstance(filename, str) or not filename.strip():
+                continue
+            candidate = os.path.join(real_outputs_dir, filename)
+            if not _is_safe_path(real_outputs_dir, candidate, allow_base=False):
+                return jsonify({'error': f"Accès non autorisé pour '{filename}'."}), 403
+            real_candidate = os.path.realpath(candidate)
+            if os.path.isfile(real_candidate):
+                arcname = os.path.relpath(real_candidate, real_outputs_dir).replace('\\', '/')
+                zf.write(real_candidate, arcname)
+                added_count += 1
+
+    if added_count == 0:
+        return jsonify({'error': 'Aucun fichier valide trouvé pour le téléchargement.'}), 404
+
+    memory_zip.seek(0)
+    timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+    return send_file(
+        memory_zip,
+        mimetype='application/zip',
+        as_attachment=True,
+        download_name=f'blackpyreconx_reports_{timestamp}.zip',
+    )
+
+
 @app.route('/api/reports', methods=['GET'])
 def list_reports():
     """Liste les fichiers de rapport dans le dossier outputs, y compris les sous-dossiers."""
     try:
+        include_details = request.args.get('details') == '1'
         all_reports = []
         report_patterns = ('rapport_', 'osint.txt', 'scan_results.txt', 'web_vulns.txt')
         
         for root, dirs, files in os.walk(OUTPUTS_DIR):
             for file in files:
-                # Check if the file matches any of the report patterns
                 is_report_file = False
                 for pattern in report_patterns:
                     if pattern.endswith('.txt') or pattern.endswith('.html') or pattern.endswith('.pdf'):
-                        if file == pattern: # Exact match for specific files
+                        if file == pattern:
                             is_report_file = True
                             break
-                    elif file.startswith(pattern): # Starts with match for general reports
+                    elif file.startswith(pattern):
                         is_report_file = True
                         break
                         
                 if is_report_file:
-                    relative_path = os.path.relpath(os.path.join(root, file), OUTPUTS_DIR)
-                    all_reports.append(relative_path)
+                    full_path = os.path.join(root, file)
+                    relative_path = os.path.relpath(full_path, OUTPUTS_DIR).replace('\\', '/')
+                    if include_details:
+                        stat = os.stat(full_path)
+                        all_reports.append({
+                            'path': relative_path,
+                            'name': file,
+                            'ext': os.path.splitext(file)[1].lstrip('.').lower(),
+                            'size': stat.st_size,
+                            'modified': datetime.datetime.fromtimestamp(stat.st_mtime).strftime('%Y-%m-%d %H:%M'),
+                            'mtime': stat.st_mtime,
+                        })
+                    else:
+                        all_reports.append(relative_path)
         
-        all_reports.sort(reverse=True) # Afficher les plus récents en premier
+        if include_details:
+            all_reports.sort(key=lambda x: x['mtime'], reverse=True)
+            for item in all_reports:
+                item.pop('mtime', None)
+        else:
+            all_reports.sort(reverse=True)
         return jsonify(all_reports)
     except Exception as e:
         return jsonify({'error': str(e)}), 500
@@ -663,7 +1006,7 @@ def list_reports():
 @app.route('/api/report/delete', methods=['POST'])
 def delete_report():
     """Supprime un ou plusieurs fichiers ou dossiers de rapport."""
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     filenames = data.get('filenames')
 
     if not filenames or not isinstance(filenames, list):
@@ -676,17 +1019,15 @@ def delete_report():
     real_outputs_dir = os.path.realpath(OUTPUTS_DIR)
 
     for filename in filenames:
-        # Valider que le nom de fichier ne contient pas de caractères de traversée de répertoire "absolus"
-        if '..' in filename.split(os.path.sep):
-            errors.append(f"'{filename}' contient des caractères invalides ('..').")
+        if not isinstance(filename, str) or not filename.strip():
+            errors.append("Nom de fichier invalide.")
             continue
 
-        # Construire le chemin complet et le résoudre
+        # Construire le chemin complet et vérifier qu'il reste strictement dans outputs
         file_path = os.path.join(real_outputs_dir, filename)
         real_file_path = os.path.realpath(file_path)
 
-        # Vérification de sécurité : s'assurer que le chemin est bien dans le dossier outputs
-        if not real_file_path.startswith(real_outputs_dir):
+        if not _is_safe_path(real_outputs_dir, real_file_path, allow_base=False):
             errors.append(f"Accès non autorisé pour le fichier '{filename}'.")
             continue
 
@@ -726,7 +1067,7 @@ def delete_report():
 
 @app.route('/api/osint/geo', methods=['POST'])
 def get_geo_info():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     target = data.get('target')
 
     if not target:
@@ -754,7 +1095,7 @@ def get_interfaces():
 
 @app.route('/sniffer/start', methods=['POST'])
 def start_sniffer():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     iface = data.get('iface')
     filter = data.get('filter')
     result = sniffer.start(iface=iface, filter=filter)
@@ -777,67 +1118,66 @@ def stop_sniffer():
 @app.route('/stegano/hide', methods=['POST'])
 def stegano_hide():
     if 'image' not in request.files or 'secret' not in request.files:
-        return "Erreur: Fichiers manquants.", 400
+        return jsonify({'status': 'error', 'message': 'Fichiers manquants.'}), 400
     
     image_file = request.files['image']
     secret_file = request.files['secret']
 
     if image_file.filename == '' or secret_file.filename == '':
-        return "Erreur: Fichiers non sélectionnés.", 400
+        return jsonify({'status': 'error', 'message': 'Fichiers non sélectionnés.'}), 400
 
-    image_filename = secure_filename(image_file.filename)
-    secret_filename = secure_filename(secret_file.filename)
-    
-    temp_image_path = os.path.join(OUTPUTS_DIR, image_filename)
-    temp_secret_path = os.path.join(OUTPUTS_DIR, secret_filename)
-    
-    image_file.save(temp_image_path)
-    secret_file.save(temp_secret_path)
+    image_filename = secure_filename(image_file.filename) or 'cover.png'
+    secret_filename = secure_filename(secret_file.filename) or 'secret.bin'
+    output_filename = "stegano_" + os.path.splitext(image_filename)[0] + ".png"
 
-    output_filename = "stegano_" + image_filename
-    output_path = os.path.join(OUTPUTS_DIR, output_filename)
+    tmp_dir = tempfile.mkdtemp(prefix="bprx_steg_")
+    try:
+        temp_image_path = os.path.join(tmp_dir, image_filename)
+        temp_secret_path = os.path.join(tmp_dir, secret_filename)
+        output_path = os.path.join(tmp_dir, output_filename)
 
-    result = crypto_tools.stegano_hide_file(temp_image_path, temp_secret_path, output_path)
+        image_file.save(temp_image_path)
+        secret_file.save(temp_secret_path)
 
-    os.remove(temp_image_path)
-    os.remove(temp_secret_path)
-
-    if "Succès" in result:
-        return send_from_directory(OUTPUTS_DIR, output_filename, as_attachment=True)
-    else:
-        if os.path.exists(output_path):
-            os.remove(output_path)
-        # Assuming result string often contains "Erreur :", we can try to infer status code
+        result = crypto_tools.stegano_hide_file(temp_image_path, temp_secret_path, output_path)
+        if "Succès" in result and os.path.exists(output_path):
+            with open(output_path, 'rb') as f:
+                buf = io.BytesIO(f.read())
+            buf.seek(0)
+            return send_file(buf, mimetype='image/png', as_attachment=True, download_name=output_filename)
         status_code = 400 if "Erreur :" in result else 500
         return jsonify({'status': 'error', 'message': result}), status_code
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 @app.route('/stegano/reveal', methods=['POST'])
 def stegano_reveal():
     if 'image' not in request.files:
-        return "Erreur: Fichier image manquant.", 400
+        return jsonify({'status': 'error', 'message': 'Fichier image manquant.'}), 400
     
     image_file = request.files['image']
 
     if image_file.filename == '':
-        return "Erreur: Fichier non sélectionné.", 400
+        return jsonify({'status': 'error', 'message': 'Fichier non sélectionné.'}), 400
 
-    image_filename = secure_filename(image_file.filename)
-    temp_image_path = os.path.join(OUTPUTS_DIR, image_filename)
-    image_file.save(temp_image_path)
-
+    image_filename = secure_filename(image_file.filename) or 'stego.png'
     output_filename = "revealed_secret.dat"
-    output_path = os.path.join(OUTPUTS_DIR, output_filename)
 
-    result = crypto_tools.stegano_reveal_file(temp_image_path, output_path)
+    tmp_dir = tempfile.mkdtemp(prefix="bprx_steg_")
+    try:
+        temp_image_path = os.path.join(tmp_dir, image_filename)
+        output_path = os.path.join(tmp_dir, output_filename)
+        image_file.save(temp_image_path)
 
-    os.remove(temp_image_path)
-
-    if "Succès" in result:
-        return send_from_directory(OUTPUTS_DIR, output_filename, as_attachment=True)
-    else:
-        if os.path.exists(output_path):
-            os.remove(output_path)
-        return jsonify({'status': 'error', 'message': result}), 200 # Return JSON for error/no data found
+        result = crypto_tools.stegano_reveal_file(temp_image_path, output_path)
+        if "Succès" in result and os.path.exists(output_path):
+            with open(output_path, 'rb') as f:
+                buf = io.BytesIO(f.read())
+            buf.seek(0)
+            return send_file(buf, mimetype='application/octet-stream', as_attachment=True, download_name=output_filename)
+        return jsonify({'status': 'error', 'message': result}), 200
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 

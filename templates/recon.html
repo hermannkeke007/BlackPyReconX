@@ -2,62 +2,93 @@
 {% block title %}Reconnaissance{% endblock %}
 
 {% block content %}
-<h1 class="h2">Reconnaissance & Scan</h1>
-<p>Lancez des modules de reconnaissance (OSINT) et de scan réseau sur une cible.</p>
+<div class="mb-4">
+    <h1 class="h3 fw-bold mb-1">Reconnaissance & Scan</h1>
+    <p class="text-body-secondary mb-0">Lancez des modules OSINT et Scan de ports de façon asynchrone avec génération automatique de rapports.</p>
+</div>
 
-<div class="card mt-4">
-    <div class="card-body">
-        <h5 class="card-title fw-bold">Panneau de Contrôle</h5>
-        <div class="mb-3">
-            <label for="target" class="form-label fw-bold">Cible (IP ou Domaine)</label>
-            <input type="text" class="form-control" id="target" placeholder="Ex: google.com">
-        </div>
-        
-        <div class="mb-3">
-            <div class="form-check">
-                <input class="form-check-input" type="checkbox" value="osint" id="chk-osint">
-                <label class="form-check-label fw-bold" for="chk-osint">
-                    Lancer la reconnaissance OSINT
-                </label>
-            </div>
-            <div class="form-check">
-                <input class="form-check-input" type="checkbox" value="scan" id="chk-scan">
-                <label class="form-check-label fw-bold" for="chk-scan">
-                    Lancer le scan de ports et services
-                </label>
-            </div>
-        </div>
+<div class="row g-3">
+    <div class="col-lg-7">
+        <div class="card h-100">
+            <div class="card-body">
+                <h5 class="card-title fw-bold mb-3"><i class="bi bi-sliders2 text-info me-2"></i>Panneau de Contrôle</h5>
+                <div class="mb-3">
+                    <label for="target" class="form-label fw-semibold">Cible (IP ou Domaine)</label>
+                    <input type="text" class="form-control" id="target" placeholder="Ex: example.com ou 8.8.8.8">
+                </div>
 
-        <button id="run-selected-button" class="btn btn-primary">Lancer les Scans</button>
+                <div class="mb-3 d-flex flex-wrap gap-3">
+                    <div class="form-check">
+                        <input class="form-check-input module-chk" type="checkbox" value="osint" id="chk-osint" checked>
+                        <label class="form-check-label fw-semibold" for="chk-osint">Reconnaissance OSINT</label>
+                    </div>
+                    <div class="form-check">
+                        <input class="form-check-input module-chk" type="checkbox" value="scan" id="chk-scan">
+                        <label class="form-check-label fw-semibold" for="chk-scan">Scan de ports & bannières</label>
+                    </div>
+                    <div class="form-check form-switch ms-auto">
+                        <input class="form-check-input" type="checkbox" role="switch" id="recon-use-tor">
+                        <label class="form-check-label fw-semibold text-info" for="recon-use-tor">
+                            <i class="bi bi-shield-lock me-1"></i>Activer TOR
+                        </label>
+                    </div>
+                </div>
+
+                <div class="d-flex flex-wrap gap-2">
+                    <button id="run-selected-button" class="btn btn-primary">
+                        <i class="bi bi-play-fill me-1"></i> Lancer les Scans
+                    </button>
+                    <button id="run-full-audit-button" class="btn btn-info text-dark fw-semibold">
+                        <i class="bi bi-stars me-1"></i> Audit Complet Automatisé (OSINT + Scan + Web)
+                    </button>
+                </div>
+
+                <div id="job-progress-wrap" class="mt-3 d-none">
+                    <div class="d-flex justify-content-between small mb-1">
+                        <span id="job-stage" class="text-info fw-medium">Initialisation...</span>
+                        <span id="job-percent" class="text-body-secondary">0%</span>
+                    </div>
+                    <div class="progress" style="height: 8px;">
+                        <div id="job-progress-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-info" style="width: 5%;"></div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card h-100">
+            <div class="card-body">
+                <h5 class="card-title fw-bold mb-3"><i class="bi bi-geo-alt-fill text-info me-2"></i>Géolocalisation IP</h5>
+                <div class="input-group mb-3">
+                    <input type="text" class="form-control" id="geo-target" placeholder="Ex: 8.8.8.8">
+                    <button id="get-geo-button" class="btn btn-info text-dark fw-semibold">Localiser</button>
+                </div>
+                <div id="geo-loader" class="d-none mb-2">
+                    <div class="spinner-border spinner-border-sm text-info me-2" role="status"></div>
+                    <span class="small text-body-secondary">Recherche en cours...</span>
+                </div>
+                <div id="geo-results" class="console-box" style="min-height: 150px; max-height: 220px;">Les informations de géolocalisation apparaîtront ici...</div>
+            </div>
+        </div>
     </div>
 </div>
 
 <div class="card mt-4">
     <div class="card-body">
-        <h5 class="card-title fw-bold">Géolocalisation d'IP</h5>
-        <div class="mb-3">
-            <label for="geo-target" class="form-label fw-bold">Cible (IP ou Domaine)</label>
-            <input type="text" class="form-control" id="geo-target" placeholder="Ex: 8.8.8.8">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <h5 class="card-title fw-bold mb-0"><i class="bi bi-terminal-fill text-info me-2"></i>Console de Résultats</h5>
+            <button id="copy-results-btn" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-clipboard me-1"></i> Copier
+            </button>
         </div>
-        <button id="get-geo-button" class="btn btn-info">Obtenir Géolocalisation</button>
-        <div id="geo-loader" style="display: none;" class="spinner-border text-info mt-3" role="status">
-            <span class="visually-hidden">Loading...</span>
-        </div>
-        <pre id="geo-results" class="bg-light p-3 rounded mt-3" style="min-height: 100px;">Les informations de géolocalisation apparaîtront ici...</pre>
-    </div>
-</div>
+        <div id="results" class="console-box" style="min-height: 240px;">Les résultats apparaîtront ici...</div>
 
-<div class="card mt-4">
-    <div class="card-body">
-        <h5 class="card-title fw-bold">Résultats</h5>
-        <div id="loader" style="display: none;" class="spinner-border text-primary" role="status">
-            <span class="visually-hidden">Loading...</span>
-        </div>
-        <pre id="results" class="bg-light p-3 rounded" style="min-height: 200px;">Les résultats apparaîtront ici...</pre>
-        <div id="download-links" style="display: none;" class="mt-3">
-            <a href="#" id="download-txt" class="btn btn-secondary" download>Télécharger .txt</a>
-            <a href="#" id="download-pdf" class="btn btn-danger" download>Télécharger .pdf</a>
-            <a href="#" id="download-html" class="btn btn-info" download>Télécharger .html</a>
+        <div id="download-links" class="mt-3 d-none d-flex flex-wrap gap-2">
+            <a href="#" id="open-html" target="_blank" class="btn btn-outline-info btn-sm"><i class="bi bi-eye me-1"></i> Ouvrir HTML</a>
+            <a href="#" id="download-txt" class="btn btn-secondary btn-sm" download><i class="bi bi-download me-1"></i> .txt</a>
+            <a href="#" id="download-pdf" class="btn btn-danger btn-sm" download><i class="bi bi-file-pdf me-1"></i> .pdf</a>
+            <a href="#" id="download-html" class="btn btn-info btn-sm text-dark" download><i class="bi bi-filetype-html me-1"></i> .html</a>
         </div>
     </div>
 </div>
@@ -67,83 +98,98 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const runButton = document.getElementById('run-selected-button');
-    const loader = document.getElementById('loader');
+    const fullAuditButton = document.getElementById('run-full-audit-button');
+    const reconUseTor = document.getElementById('recon-use-tor');
     const resultsDiv = document.getElementById('results');
     const downloadLinks = document.getElementById('download-links');
+    const progressWrap = document.getElementById('job-progress-wrap');
+    const progressBar = document.getElementById('job-progress-bar');
+    const stageEl = document.getElementById('job-stage');
+    const percentEl = document.getElementById('job-percent');
+    let rawOutput = '';
 
-    runButton.addEventListener('click', async function() {
-        const modulesToRun = [];
-        document.querySelectorAll('.form-check-input:checked').forEach(checkbox => {
-            modulesToRun.push(checkbox.value);
-        });
+    document.getElementById('copy-results-btn').addEventListener('click', () => {
+        window.copyToClipboard(rawOutput || resultsDiv.textContent);
+    });
 
-        if (modulesToRun.length === 0) {
-            alert('Veuillez sélectionner au moins un module.');
+    async function runModulesSequence(modulesToRun) {
+        const target = document.getElementById('target').value.trim();
+        if (!target) {
+            window.showToast('Veuillez spécifier une cible.', 'warning');
             return;
         }
+        if (modulesToRun.length === 0) {
+            window.showToast('Veuillez sélectionner au moins un module.', 'warning');
+            return;
+        }
+        const useTor = reconUseTor.checked;
 
         runButton.disabled = true;
-        loader.style.display = 'block';
-        resultsDiv.textContent = 'Lancement des modules...';
-        downloadLinks.style.display = 'none';
+        fullAuditButton.disabled = true;
+        progressWrap.classList.remove('d-none');
+        downloadLinks.classList.add('d-none');
+        rawOutput = '';
+        window.renderConsoleOutput(resultsDiv, `[*] Démarrage sur ${target}${useTor ? ' (via TOR)' : ''}...`);
 
-        for (const moduleName of modulesToRun) {
-            await runModule(moduleName);
+        for (let i = 0; i < modulesToRun.length; i++) {
+            const mod = modulesToRun[i];
+            try {
+                const job = await window.runAsyncScanJob(mod, target, (j) => {
+                    const pct = j.progress || 20;
+                    progressBar.style.width = `${pct}%`;
+                    percentEl.textContent = `${pct}%`;
+                    stageEl.textContent = modulesToRun.length > 1
+                        ? `[${i + 1}/${modulesToRun.length}] ${j.stage || mod.toUpperCase()}`
+                        : (j.stage || mod.toUpperCase());
+                }, { use_tor: useTor });
+
+                const label = mod === 'full' ? 'AUDIT COMPLET' : mod.toUpperCase();
+                rawOutput += `${rawOutput ? '\n\n' : ''}--- Résultats pour ${label} ---\n${job.output || '(Aucune sortie)'}`;
+                window.renderConsoleOutput(resultsDiv, rawOutput);
+
+                if (job.txt_file || job.pdf_file || job.html_file) {
+                    downloadLinks.classList.remove('d-none');
+                    document.getElementById('open-html').href = `/view/report/${encodeURI(job.html_file)}`;
+                    document.getElementById('download-txt').href = `/download/${encodeURI(job.txt_file)}`;
+                    document.getElementById('download-pdf').href = `/download/${encodeURI(job.pdf_file)}`;
+                    document.getElementById('download-html').href = `/download/${encodeURI(job.html_file)}`;
+                }
+                window.showToast(`${label} terminé.`, 'success');
+            } catch (err) {
+                rawOutput += `\n[-] Erreur sur ${mod}: ${err.message}`;
+                window.renderConsoleOutput(resultsDiv, rawOutput);
+                window.showToast(`Erreur sur ${mod}: ${err.message}`, 'danger');
+            }
         }
 
         runButton.disabled = false;
-        loader.style.display = 'none';
-    });
-
-    async function runModule(moduleName) {
-        const target = document.getElementById('target').value;
-        if (!target) {
-            alert('Veuillez spécifier une cible.');
-            return;
-        }
-
-        resultsDiv.textContent += `\nLancement du module ${moduleName}...`;
-
-        try {
-            const response = await fetch('/run_module', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ module: moduleName, target: target })
-            });
-
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Erreur inconnue');
-
-            resultsDiv.textContent += `\n--- Résultats pour ${moduleName} ---\n${data.output}`;
-            
-            if (data.txt_file || data.pdf_file || data.html_file) {
-                downloadLinks.style.display = 'block';
-                document.getElementById('download-txt').href = `/download/${data.txt_file}`;
-                document.getElementById('download-pdf').href = `/download/${data.pdf_file}`;
-                document.getElementById('download-html').href = `/download/${data.html_file}`;
-            }
-
-        } catch (error) {
-            resultsDiv.textContent += `\nErreur sur ${moduleName}: ${error.message}`;
-        }
+        fullAuditButton.disabled = false;
+        setTimeout(() => progressWrap.classList.add('d-none'), 1200);
     }
 
-    // --- Géolocalisation JS ---
+    runButton.addEventListener('click', () => {
+        const selected = Array.from(document.querySelectorAll('.module-chk:checked')).map(cb => cb.value);
+        runModulesSequence(selected);
+    });
+
+    fullAuditButton.addEventListener('click', () => {
+        runModulesSequence(['full']);
+    });
+
+    // --- Géolocalisation ---
     const getGeoButton = document.getElementById('get-geo-button');
     const geoTargetInput = document.getElementById('geo-target');
     const geoLoader = document.getElementById('geo-loader');
     const geoResultsDiv = document.getElementById('geo-results');
 
     getGeoButton.addEventListener('click', async function() {
-        const target = geoTargetInput.value;
+        const target = geoTargetInput.value.trim();
         if (!target) {
-            alert('Veuillez spécifier une cible pour la géolocalisation.');
+            window.showToast('Veuillez spécifier une cible pour la géolocalisation.', 'warning');
             return;
         }
-
         getGeoButton.disabled = true;
-        geoLoader.style.display = 'block';
-        geoResultsDiv.textContent = 'Obtention des informations de géolocalisation...';
+        geoLoader.classList.remove('d-none');
 
         try {
             const response = await fetch('/api/osint/geo', {
@@ -151,17 +197,16 @@ document.addEventListener('DOMContentLoaded', function() {
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({ target: target })
             });
-
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Erreur inconnue');
-
-            geoResultsDiv.textContent = data.geolocation_info;
-
+            window.renderConsoleOutput(geoResultsDiv, data.geolocation_info);
+            window.showToast('Géolocalisation récupérée.', 'success');
         } catch (error) {
-            geoResultsDiv.textContent = `Erreur de géolocalisation: ${error.message}`;
+            window.renderConsoleOutput(geoResultsDiv, `[-] Erreur de géolocalisation: ${error.message}`);
+            window.showToast(error.message, 'danger');
         } finally {
             getGeoButton.disabled = false;
-            geoLoader.style.display = 'none';
+            geoLoader.classList.add('d-none');
         }
     });
 });

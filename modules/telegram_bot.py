@@ -21,6 +21,8 @@ import asyncio
 import requests
 import socket
 import time
+from functools import wraps
+from werkzeug.utils import secure_filename
 
 # Add project root to the Python path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -52,8 +54,40 @@ SELECTING_STEGANO_ACTION, AWAITING_STEGANO_IMAGE_HIDE,
 AWAITING_STEGANO_SECRET_FILE, AWAITING_STEGANO_IMAGE_REVEAL,
 TOR_MENU_STATE, POST_TASK_MENU) = range(25)
 
+# --- CONTRÔLE D'ACCÈS ---
+
+def get_allowed_chat_ids() -> set[str]:
+    """Retourne l'ensemble des chat IDs autorisés depuis TELEGRAM_CHAT_ID (.env)."""
+    raw = utils.get_api_key("telegram_chat_id")
+    if not raw:
+        return set()
+    return {cid.strip() for cid in raw.split(",") if cid.strip()}
+
+def is_authorized(update: Update) -> bool:
+    """Vérifie que l'expéditeur fait partie des chat IDs autorisés (fail-closed)."""
+    allowed = get_allowed_chat_ids()
+    if not allowed or not update or not update.effective_chat:
+        return False
+    return str(update.effective_chat.id) in allowed
+
+def authorized_only(func):
+    """Décorateur bloquant toute interaction provenant d'un chat ID non autorisé."""
+    @wraps(func)
+    async def wrapper(update: Update, context: ContextTypes.DEFAULT_TYPE, *args, **kwargs):
+        if not is_authorized(update):
+            chat_id = update.effective_chat.id if update and update.effective_chat else "inconnu"
+            utils.log_message('!', f"Tentative d'accès Telegram non autorisée depuis chat_id={chat_id}")
+            if update and update.callback_query:
+                await update.callback_query.answer("Accès non autorisé.", show_alert=True)
+            elif update and update.message:
+                await update.message.reply_text("⛔ Accès non autorisé.")
+            return ConversationHandler.END
+        return await func(update, context, *args, **kwargs)
+    return wrapper
+
 # --- MENUS ET HANDLERS DE BASE ---
 
+@authorized_only
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     keyboard = [
         [InlineKeyboardButton("🔍 OSINT", callback_data='osint'),
@@ -109,6 +143,7 @@ async def cancel(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 
 # --- HANDLERS POUR LES MODULES ---
 
+@authorized_only
 async def ask_for_target(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
@@ -130,6 +165,7 @@ async def ask_for_target(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     )
     return AWAITING_TARGET
 
+@authorized_only
 async def handle_target_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     context.user_data['target'] = update.message.text
     module = context.user_data.get('module')
@@ -193,6 +229,7 @@ async def confirm_action(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
     return AWAITING_CONFIRMATION
 
+@authorized_only
 async def run_module(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
@@ -323,6 +360,7 @@ async def run_module(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
         return await post_task_menu(update, context, f"❌ Erreur lors de l'exécution du module. Détails: {e}")
 
 # --- GESTION DE TOR ---
+@authorized_only
 async def tor_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
@@ -336,6 +374,7 @@ async def tor_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     await query.edit_message_text("🔒 *Menu de gestion TOR*", reply_markup=reply_markup, parse_mode='Markdown')
     return TOR_MENU_STATE
 
+@authorized_only
 async def toggle_tor(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
@@ -349,6 +388,7 @@ async def toggle_tor(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
 
 
 # --- STÉGANOGRAPHIE ---
+@authorized_only
 async def stegano_menu(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
     await query.answer()
@@ -375,13 +415,24 @@ async def stegano_ask_for_reveal_image(update: Update, context: ContextTypes.DEF
     await query.edit_message_text("🖼️ Veuillez envoyer l'image contenant le secret (en tant que fichier/document).")
     return AWAITING_STEGANO_IMAGE_REVEAL
 
+@authorized_only
 async def stegano_handle_image_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     chat_id = update.effective_chat.id
     action = context.user_data.get('stegano_action')
 
     try:
         doc = update.message.document
-        if not doc.mime_type.startswith('image/'):
+        if not doc:
+            await update.message.reply_text("❌ Erreur : Aucun fichier image reçu.")
+            return
+
+        is_image = False
+        if doc.mime_type and doc.mime_type.startswith('image/'):
+            is_image = True
+        elif doc.file_name and doc.file_name.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.webp')):
+            is_image = True
+
+        if not is_image:
             await update.message.reply_text("❌ Erreur : Le fichier envoyé n'est pas une image.")
             return
 
@@ -391,11 +442,12 @@ async def stegano_handle_image_file(update: Update, context: ContextTypes.DEFAUL
         temp_dir = os.path.join(utils.get_current_session_dir(create=True), 'stegano_temp')
         os.makedirs(temp_dir, exist_ok=True)
         
-        file_path = os.path.join(temp_dir, doc.file_name)
+        safe_name = secure_filename(os.path.basename(doc.file_name or "image.png")) or "image.png"
+        file_path = os.path.join(temp_dir, safe_name)
         await file.download_to_drive(file_path)
 
         context.user_data['image_path'] = file_path
-        await update.message.reply_text(f"✅ Image '{doc.file_name}' reçue.")
+        await update.message.reply_text(f"✅ Image '{safe_name}' reçue.")
 
         if action == 'hide':
             await update.message.reply_text("📂 Maintenant, envoyez le fichier secret à cacher.")
@@ -408,6 +460,7 @@ async def stegano_handle_image_file(update: Update, context: ContextTypes.DEFAUL
         return await back_to_main_menu(update, context)
 
 
+@authorized_only
 async def stegano_handle_secret_file(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     chat_id = update.effective_chat.id
 
@@ -416,11 +469,13 @@ async def stegano_handle_secret_file(update: Update, context: ContextTypes.DEFAU
         file = await context.bot.get_file(doc.file_id)
         
         temp_dir = os.path.join(utils.get_current_session_dir(), 'stegano_temp')
-        secret_path = os.path.join(temp_dir, doc.file_name)
+        os.makedirs(temp_dir, exist_ok=True)
+        safe_name = secure_filename(os.path.basename(doc.file_name or "secret.bin")) or "secret.bin"
+        secret_path = os.path.join(temp_dir, safe_name)
         await file.download_to_drive(secret_path)
 
         context.user_data['secret_path'] = secret_path
-        await update.message.reply_text(f"✅ Fichier secret '{doc.file_name}' reçu.")
+        await update.message.reply_text(f"✅ Fichier secret '{safe_name}' reçu.")
         
         return await stegano_run_hide(update, context)
 
@@ -498,7 +553,7 @@ def run():
     config = utils.load_config()
     TOKEN = utils.get_api_key("telegram_bot_token")
     if not TOKEN:
-        utils.log_message('-', "Le token du bot Telegram n'est pas configuré dans config.json.")
+        utils.log_message('-', "Le token du bot Telegram n'est pas configuré dans .env (TELEGRAM_BOT_TOKEN).")
         return
 
     utils.log_message('*', "Lancement du bot Telegram interactif...")

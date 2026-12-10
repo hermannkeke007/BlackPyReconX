@@ -1,7 +1,10 @@
-# Fichiers de cache Python
+# Fichiers de cache Python & environnement virtuel
 __pycache__/
 *.pyc
 tests/__pycache__/
+.pytest_cache/
+venv/
+.venv/
 
 # Fichiers de configuration locaux
 .env

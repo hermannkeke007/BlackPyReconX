@@ -55,24 +55,37 @@ if sys.executable != PYTHON_EXECUTABLE:
     print(f"[*] Redémarrage du script dans l'environnement virtuel: {PYTHON_EXECUTABLE} {sys.argv[0]}...")
     # Using 'call' here to wait for the new process to finish, then exit.
     # The new process will then handle the rest of the script.
-    result = subprocess.run([PYTHON_EXECUTABLE, sys.argv[0]] + sys.argv[1:])
-    sys.exit(result.returncode) # Exit the current process with the return code of the venv process
+    try:
+        result = subprocess.run([PYTHON_EXECUTABLE, sys.argv[0]] + sys.argv[1:])
+        sys.exit(result.returncode)
+    except KeyboardInterrupt:
+        sys.exit(0) # Exit the current process with the return code of the venv process
 
 # --- Vérification et installation des dépendances ---
-# Ce bloc est placé au début pour s'assurer que les modules sont disponibles avant leur importation.
-print("[*] Installation/mise à jour des dépendances. Cela peut prendre un certain temps...")
-try:
-    # Utiliser --quiet pour une sortie moins verbeuse, sauf en cas d'erreur.
-    # Rediriger la sortie standard vers DEVNULL pour ne pas polluer la console en cas de succès.
-    subprocess.check_call([PYTHON_EXECUTABLE, "-m", "pip", "install", "-r", "requirements.txt"])
-    print("[+] Les dépendances sont à jour.")
-except subprocess.CalledProcessError as e:
-    print(f"[-] Erreur lors de l'installation des dépendances. Pip a retourné le code {e.returncode}.")
-    print("[-] Le programme ne peut pas continuer. Essayez d'exécuter 'pip install -r requirements.txt' manuellement.")
-    sys.exit(1)
-except Exception as e:
-    print(f"[-] Une erreur inattendue est survenue lors de la vérification des dépendances: {e}")
-    sys.exit(1)
+# N'exécute pip install que si --install est passé ou si une dépendance clé est manquante.
+def _dependencies_missing():
+    required_modules = ("flask", "dotenv", "telegram", "fpdf", "rich", "requests", "PIL")
+    for mod_name in required_modules:
+        try:
+            __import__(mod_name)
+        except ImportError:
+            return True
+    return False
+
+if "--install" in sys.argv or _dependencies_missing():
+    print("[*] Installation/mise à jour des dépendances. Cela peut prendre un certain temps...")
+    try:
+        subprocess.check_call([PYTHON_EXECUTABLE, "-m", "pip", "install", "-r", "requirements.txt"])
+        print("[+] Les dépendances sont à jour.")
+    except subprocess.CalledProcessError as e:
+        print(f"[-] Erreur lors de l'installation des dépendances. Pip a retourné le code {e.returncode}.")
+        print("[-] Le programme ne peut pas continuer. Essayez d'exécuter 'pip install -r requirements.txt' manuellement.")
+        sys.exit(1)
+    except Exception as e:
+        print(f"[-] Une erreur inattendue est survenue lors de la vérification des dépendances: {e}")
+        sys.exit(1)
+else:
+    print("[+] Dépendances déjà présentes (utilisez --install pour forcer la mise à jour).")
 
 
 # --- Importations des modules externes (APRÈS l'installation) ---
@@ -131,7 +144,7 @@ def main():
     processes = []
     
     # API keys are now read from .env directly
-    required_keys = ['shodan', 'abuseipdb', 'telegram_bot_token', 'telegram_chat_id']
+    required_keys = ['SHODAN_API_KEY', 'ABUSEIPDB_API_KEY', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID']
     
     # Check initial configuration status
     initial_is_configured = True

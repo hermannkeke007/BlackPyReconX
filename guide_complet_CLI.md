@@ -9,10 +9,23 @@
 ### **Prérequis Rapides**
 
 *   **Python 3.10+** est requis.
-*   L'utilisation d'un **environnement virtuel (`venv`)** est fortement recommandée.
-*   **Installation des dépendances :** Le script `start_all.py` gère automatiquement l'installation/mise à jour des dépendances Python au démarrage.
+*   **Environnement virtuel (`venv`) automatique :** `start_all.py` crée et utilise automatiquement le `venv`, et `main.py` bascule automatiquement sur le `venv` s'il existe (plus besoin d'activer le `venv` manuellement).
+*   **Installation des dépendances :** `start_all.py` installe les dépendances manquantes au démarrage ; utilisez `python start_all.py --install` pour forcer une mise à jour.
 *   **Configuration des clés API :** `start_all.py` vous guidera pour configurer les clés API si elles sont manquantes. Les clés requises sont : `SHODAN_API_KEY`, `ABUSEIPDB_API_KEY`, `TELEGRAM_BOT_TOKEN`, et `TELEGRAM_CHAT_ID`. Elles seront sauvegardées dans le fichier `.env`.
-*   **Tor :** Pour les fonctionnalités utilisant Tor, assurez-vous que [Tor Browser](https://www.torproject.org/download/) est en cours d'exécution.
+*   **Tor :** Pour les fonctionnalités utilisant Tor, assurez-vous que [Tor Browser](https://www.torproject.org/download/) est en cours d'exécution (port SOCKS5 `127.0.0.1:9150`).
+
+#### **0. Lancement des Services (`start_all.py`) & Tests (`pytest`)**
+
+```bash
+# Lancer l'interface Web (http://127.0.0.1:5000) et le bot Telegram
+python start_all.py
+
+# Forcer la réinstallation / mise à jour des dépendances avant de démarrer
+python start_all.py --install
+
+# Exécuter la suite complète de tests unitaires et d'intégration
+venv\Scripts\python.exe -m pytest -v
+```
 
 ---
 
@@ -44,14 +57,36 @@ Pour obtenir une aide détaillée sur les options d'un module, utilisez :
 Ces options affectent plusieurs modules ou le comportement général du framework et sont placées avant le nom du module.
 
 *   `--tor`
-    *   **Description :** Force tout le trafic HTTP/S et les scans de ports à passer par le réseau Tor. Cela anonymise votre adresse IP source.
-    *   **Prérequis :** Le **Navigateur Tor doit être en cours d'exécution** sur la machine pour que le proxy sur le port 9150 soit disponible.
-    *   **Placement :** Doit être placé **avant** le nom du module.
-    *   **Exemple :** `python main.py --tor scan --target exemple.com`
+    *   **Description :** Force tout le trafic HTTP/S et les scans de ports à passer par le réseau Tor (`socks5h://127.0.0.1:9150`).
+    *   **Prérequis :** Le **Navigateur Tor doit être en cours d'exécution** sur la machine.
+    *   **Placement :** Peut être placé **avant** le nom du module pour tous les modules, ou **après** le module pour `audit`, `osint`, `scan` et `web`.
+    *   **Exemples :**
+        *   `python main.py audit --target exemple.com --tor`
+        *   `python main.py --tor scan --target exemple.com`
 
 ---
 
-### **Page 2 : Modules de Reconnaissance et Scan**
+### **Page 2 : Modules de Reconnaissance, Audit Complet et Scan**
+
+#### **2.0 Module Audit Complet Automatisé (`audit`)**
+
+*   **Objectif :** Exécuter automatiquement en une seule commande la chaîne complète **OSINT (+ Géolocalisation) → Scan de ports & services → Analyse Web → Rapport consolidé (TXT, PDF, HTML)**.
+*   **Commandes :**
+    ```bash
+    python main.py audit --target <cible>
+    python main.py audit --target <cible> --tor
+    ```
+*   **Options :**
+    *   `--target <cible>` : **(Obligatoire)** Domaine ou adresse IP à auditer.
+    *   `--tor` : **(Optionnel)** Active le routage via Tor pour l'ensemble de l'audit.
+*   **Exemples :**
+    ```bash
+    # Audit complet direct
+    python main.py audit --target exemple.com
+
+    # Audit complet anonymisé via Tor
+    python main.py audit --target exemple.com --tor
+    ```
 
 #### **2.1 Module OSINT (`osint`)**
 
@@ -232,10 +267,10 @@ Ces options affectent plusieurs modules ou le comportement général du framewor
     ```
 *   **Description :** Démarre un thread de capture en arrière-plan et affiche les paquets capturés.
 *   **Options :**
-    *   `--iface <interface>` : **(Obligatoire)** Nom de l'interface à écouter (`eth0`, `wi-fi`, `bluetooth`, `loopback`).
+    *   `--iface <interface>` : **(Obligatoire)** Nom réel de l'interface réseau système à écouter (ex: `eth0`, `wlan0`, `"Wi-Fi"`, etc.).
     *   `--filter "<filtre>"` : Applique un filtre au format BPF. **Les guillemets sont importants** si le filtre contient des espaces.
     *   `--count <num>` : S'arrête après avoir capturé `<num>` paquets. `0` pour une capture infinie (par défaut).
-    *   `--output <fichier.pcap>` : Sauvegarde la capture brute dans un fichier `.pcap` lisible par Wireshark.
+    *   `--output <fichier.pcap>` : Sauvegarde la capture brute dans un fichier `.pcap` lisible par Wireshark (en plus du résumé `.txt` dans la session).
 *   **Arrêter la capture :**
     *   Pour arrêter une capture en cours lancée via la CLI, utilisez `Ctrl+C`. Le script tentera un arrêt propre du sniffer.
 *   **Exemples :**
@@ -279,6 +314,32 @@ Ces options affectent plusieurs modules ou le comportement général du framewor
     *   **Exemple :**
         ```bash
         python main.py crypto reveal --image images/cachee.png --output secrets/message_revele.txt
+        ```
+
+#### **5.3 Module Wireless / Wi-Fi (`wireless`)**
+
+*   **Objectif :** Gérer les interfaces sans fil, activer/désactiver le mode moniteur et scanner les réseaux Wi-Fi environnants (**Linux uniquement**, nécessite `iw` et la suite `aircrack-ng`).
+*   **Sous-commandes :**
+    *   **Lister les interfaces Wi-Fi :**
+        ```bash
+        python main.py wireless list
+        ```
+    *   **Activer le mode moniteur :**
+        ```bash
+        python main.py wireless monitor_start --iface <interface>
+        # Exemple : python main.py wireless monitor_start --iface wlan0
+        ```
+    *   **Scanner les réseaux Wi-Fi :**
+        ```bash
+        python main.py wireless scan --iface <interface_moniteur> [--duration <secondes>]
+        # Exemple : python main.py wireless scan --iface wlan0mon --duration 15
+        ```
+        *   `--iface <interface>` : **(Obligatoire)** Interface en mode moniteur (ex: `wlan0mon`).
+        *   `--duration <secondes>` : Durée du scan en secondes (défaut : `10`).
+    *   **Désactiver le mode moniteur :**
+        ```bash
+        python main.py wireless monitor_stop --iface <interface_moniteur>
+        # Exemple : python main.py wireless monitor_stop --iface wlan0mon
         ```
 
 ---

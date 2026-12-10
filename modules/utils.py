@@ -17,6 +17,8 @@
 import datetime
 import json
 import os
+import secrets
+import threading
 import requests
 import socket
 import socks
@@ -33,6 +35,8 @@ OUTPUTS_BASE_DIR = os.path.join(os.path.dirname(__file__), '..', 'outputs')
 
 # Variable globale pour stocker le répertoire de session actuel
 current_session_dir = None
+_status_lock = threading.Lock()
+_session_lock = threading.Lock()
 
 def log_message(level: str, message: str):
     """
@@ -88,9 +92,24 @@ def save_config(config_data):
     with open(CONFIG_FILE, 'w') as f:
         json.dump(config_data, f, indent=4)
 
+API_KEY_ENV_ALIASES = {
+    'shodan': ('SHODAN_API_KEY', 'SHODAN'),
+    'shodan_api_key': ('SHODAN_API_KEY', 'SHODAN'),
+    'abuseipdb': ('ABUSEIPDB_API_KEY', 'ABUSEIPDB'),
+    'abuseipdb_api_key': ('ABUSEIPDB_API_KEY', 'ABUSEIPDB'),
+    'telegram_bot_token': ('TELEGRAM_BOT_TOKEN',),
+    'telegram_chat_id': ('TELEGRAM_CHAT_ID',),
+}
+
 def get_api_key(key_name):
-    """Récupère une clé API depuis les variables d'environnement."""
-    return os.getenv(key_name.upper(), "") # Utilisez .upper() car les clés .env sont souvent en majuscules
+    """Récupère une clé API depuis les variables d'environnement (.env), avec gestion des alias."""
+    normalized = key_name.strip().lower()
+    env_names = API_KEY_ENV_ALIASES.get(normalized, (key_name.upper(),))
+    for env_name in env_names:
+        value = os.getenv(env_name, "").strip()
+        if value:
+            return value
+    return ""
 
 def get_requests_session(force_tor=None):
     """
@@ -112,28 +131,30 @@ def get_requests_session(force_tor=None):
             response.raise_for_status() # Lève une exception pour les codes d'erreur HTTP
             test_ip = response.json().get('ip')
             if test_ip:
-                geo_response = session.get(f"http://ip-api.com/json/{test_ip}", timeout=10)
+                geo_response = session.get(f"https://ipwho.is/{test_ip}", timeout=10)
                 geo_response.raise_for_status()
                 geo_data = geo_response.json()
                 country = geo_data.get('country', 'Inconnu')
                 city = geo_data.get('city', 'Inconnue')
-                country_code = geo_data.get('countryCode', 'UN') # Default to 'UN' for Unknown
+                country_code = geo_data.get('country_code', geo_data.get('countryCode', 'UN'))
 
                 log_message('+', f"Connexion via TOR réussie. IP: [bold yellow]{test_ip}[/bold yellow] (Pays: {country}, Ville: {city})")
-                # Sauvegarder l'IP et la localisation dans le statut
-                try:
-                    with open(os.path.join(os.path.dirname(__file__), '..', 'status.json'), 'r+') as f:
-                        status_data = json.load(f)
-                        status_data['tor_ip'] = test_ip
-                        status_data['tor_ip_country'] = country
-                        status_data['tor_ip_city'] = city
-                        status_data['tor_ip_country_code'] = country_code
-                        f.seek(0)
-                        json.dump(status_data, f, indent=4)
-                        f.truncate()
-                except (FileNotFoundError, json.JSONDecodeError):
-                    with open(os.path.join(os.path.dirname(__file__), '..', 'status.json'), 'w') as f:
-                        json.dump({'tor_ip': test_ip, 'tor_ip_country': country, 'tor_ip_city': city, 'tor_ip_country_code': country_code}, f, indent=4)
+                # Sauvegarder l'IP et la localisation dans le statut (thread-safe)
+                status_file = os.path.join(os.path.dirname(__file__), '..', 'status.json')
+                with _status_lock:
+                    try:
+                        with open(status_file, 'r+') as f:
+                            status_data = json.load(f)
+                            status_data['tor_ip'] = test_ip
+                            status_data['tor_ip_country'] = country
+                            status_data['tor_ip_city'] = city
+                            status_data['tor_ip_country_code'] = country_code
+                            f.seek(0)
+                            json.dump(status_data, f, indent=4)
+                            f.truncate()
+                    except (FileNotFoundError, json.JSONDecodeError):
+                        with open(status_file, 'w') as f:
+                            json.dump({'tor_ip': test_ip, 'tor_ip_country': country, 'tor_ip_city': city, 'tor_ip_country_code': country_code}, f, indent=4)
             else:
                 log_message('!', "Impossible de vérifier l'IP publique de Tor, mais le proxy est actif.")
         except requests.exceptions.ConnectionError as e:
@@ -163,18 +184,29 @@ def get_local_ip():
         s.close()
     return IP
 
-def get_current_session_dir():
+def create_session_dir():
+    """
+    Crée toujours un nouveau répertoire de session isolé et unique (thread-safe).
+    """
+    global current_session_dir
+    with _session_lock:
+        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+        suffix = secrets.token_hex(3)
+        session_name = f"session_{timestamp}_{suffix}"
+        new_dir = os.path.join(OUTPUTS_BASE_DIR, session_name)
+        os.makedirs(new_dir, exist_ok=True)
+        current_session_dir = new_dir
+        log_message('*', f"Nouvelle session de scan démarrée : {new_dir}")
+        return new_dir
+
+def get_current_session_dir(create=True):
     """
     Retourne le chemin du répertoire de la session actuelle.
     Crée un nouveau répertoire si aucune session n'est active.
     """
     global current_session_dir
-    if current_session_dir is None:
-        timestamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-        session_name = f"session_{timestamp}"
-        current_session_dir = os.path.join(OUTPUTS_BASE_DIR, session_name)
-        os.makedirs(current_session_dir, exist_ok=True)
-        log_message('*', f"Nouvelle session de scan démarrée : {current_session_dir}")
+    if current_session_dir is None and create:
+        return create_session_dir()
     return current_session_dir
 
 def reset_session_dir():

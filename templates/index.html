@@ -2,34 +2,194 @@
 {% block title %}Tableau de Bord{% endblock %}
 
 {% block content %}
-<div class="container-fluid">
-    <div class="row">
-        <div class="col-12">
-            <h1 class="h2">Tableau de Bord</h1>
-            <p>Bienvenue sur le panneau de contrôle de BlackPyReconX. Utilisez la navigation pour accéder aux différents modules.</p>
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+    <div>
+        <h1 class="h3 fw-bold mb-1">Tableau de Bord</h1>
+        <p class="text-body-secondary mb-0">Vue d'ensemble des services, clés API, tâches et rapports récents.</p>
+    </div>
+    <button id="refresh-dashboard-btn" class="btn btn-outline-info btn-sm">
+        <i class="bi bi-arrow-clockwise me-1"></i> Actualiser
+    </button>
+</div>
+
+<!-- KPI Row -->
+<div class="row g-3 mb-4">
+    <div class="col-sm-6 col-xl-3">
+        <div class="card kpi-card h-100">
+            <div class="card-body d-flex align-items-center justify-content-between">
+                <div>
+                    <div class="text-body-secondary small text-uppercase fw-semibold">Rapports</div>
+                    <div id="kpi-reports" class="fs-3 fw-bold mt-1">—</div>
+                </div>
+                <div class="kpi-icon bg-primary bg-opacity-10 text-primary">
+                    <i class="bi bi-file-earmark-text-fill"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card kpi-card h-100">
+            <div class="card-body d-flex align-items-center justify-content-between">
+                <div>
+                    <div class="text-body-secondary small text-uppercase fw-semibold">Sessions</div>
+                    <div id="kpi-sessions" class="fs-3 fw-bold mt-1">—</div>
+                </div>
+                <div class="kpi-icon bg-info bg-opacity-10 text-info">
+                    <i class="bi bi-folder2-open"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card kpi-card h-100">
+            <div class="card-body d-flex align-items-center justify-content-between">
+                <div>
+                    <div class="text-body-secondary small text-uppercase fw-semibold">Tâches actives</div>
+                    <div id="kpi-jobs" class="fs-3 fw-bold mt-1">—</div>
+                </div>
+                <div class="kpi-icon bg-warning bg-opacity-10 text-warning">
+                    <i class="bi bi-cpu-fill"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+    <div class="col-sm-6 col-xl-3">
+        <div class="card kpi-card h-100">
+            <div class="card-body d-flex align-items-center justify-content-between">
+                <div>
+                    <div class="text-body-secondary small text-uppercase fw-semibold">Clés API</div>
+                    <div id="kpi-apikeys" class="mt-1 d-flex flex-wrap gap-1">
+                        <span class="badge bg-secondary">Chargement...</span>
+                    </div>
+                </div>
+                <div class="kpi-icon bg-success bg-opacity-10 text-success">
+                    <i class="bi bi-key-fill"></i>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Services & Quick Scan -->
+<div class="row g-3 mb-4">
+    <div class="col-lg-4">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column justify-content-between">
+                <div>
+                    <h5 class="card-title fw-bold mb-2">
+                        <i class="bi bi-shield-lock text-info me-2"></i>Réseau TOR
+                    </h5>
+                    <p class="text-body-secondary small mb-3">Anonymisation du trafic via proxy SOCKS5 local.</p>
+                    <div id="tor-status" class="mb-3"><span class="badge bg-secondary">Chargement...</span></div>
+                </div>
+                <button id="toggle-tor-button" class="btn btn-primary btn-sm align-self-start">Basculer TOR</button>
+            </div>
         </div>
     </div>
 
-    <div class="row mt-4">
-        <div class="col-md-6 col-lg-4 mb-4">
-            <div class="card text-white bg-secondary">
-                <div class="card-body">
-                    <h5 class="card-title fw-bold"><i class="bi bi-shield-lock"></i> État de TOR</h5>
-                    <p class="card-text">Vérifiez si le trafic est anonymisé via le réseau TOR.</p>
-                    <div id="tor-status">Chargement...</div>
-                    <button id="toggle-tor-button" class="btn btn-primary mt-3">Basculer TOR</button>
+    <div class="col-lg-4">
+        <div class="card h-100">
+            <div class="card-body d-flex flex-column justify-content-between">
+                <div>
+                    <h5 class="card-title fw-bold mb-2">
+                        <i class="bi bi-telegram text-info me-2"></i>Bot Telegram
+                    </h5>
+                    <p class="text-body-secondary small mb-3">Contrôle distant protégé par <code>TELEGRAM_CHAT_ID</code>.</p>
+                    <div id="bot-status" class="mb-3"><span class="badge bg-secondary">Chargement...</span></div>
+                </div>
+                <a href="https://t.me/BlackPyReconX_Bot" target="_blank" rel="noopener" class="btn btn-outline-info btn-sm align-self-start">
+                    <i class="bi bi-box-arrow-up-right me-1"></i> Ouvrir le Bot
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card h-100">
+            <div class="card-body">
+                <h5 class="card-title fw-bold mb-2">
+                    <i class="bi bi-rocket-takeoff text-warning me-2"></i>Lancement Rapide
+                </h5>
+                <p class="text-body-secondary small mb-3">Démarrez un audit asynchrone directement depuis le tableau de bord.</p>
+                <div class="input-group input-group-sm mb-2">
+                    <input type="text" id="quick-target" class="form-control" placeholder="Domaine ou IP (ex: example.com)">
+                    <select id="quick-module" class="form-select" style="max-width: 145px;">
+                        <option value="full" selected>Audit Complet</option>
+                        <option value="osint">OSINT</option>
+                        <option value="scan">Scan Ports</option>
+                        <option value="web">Analyse Web</option>
+                    </select>
+                </div>
+                <div class="form-check form-switch mb-2">
+                    <input class="form-check-input" type="checkbox" role="switch" id="quick-use-tor">
+                    <label class="form-check-label small" for="quick-use-tor">
+                        <i class="bi bi-shield-lock text-info me-1"></i>Passer par le réseau TOR
+                    </label>
+                </div>
+                <button id="quick-run-btn" class="btn btn-info btn-sm w-100 text-dark fw-semibold">
+                    <i class="bi bi-play-fill me-1"></i> Lancer l'audit
+                </button>
+                <div id="quick-progress-wrap" class="mt-2 d-none">
+                    <div class="progress" style="height: 6px;">
+                        <div id="quick-progress-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-info" style="width: 10%;"></div>
+                    </div>
+                    <small id="quick-stage" class="text-body-secondary d-block mt-1"></small>
                 </div>
             </div>
         </div>
-        <div class="col-md-6 col-lg-4 mb-4">
-            <div class="card text-white bg-info">
-                <div class="card-body">
-                    <h5 class="card-title fw-bold"><i class="bi bi-telegram"></i> État du Bot Telegram</h5>
-                    <p class="card-text">Vérifiez si le bot de contrôle à distance est en ligne.</p>
-                    <div id="bot-status">Chargement...</div>
-                    <a href="https://t.me/BlackPyReconX_Bot" target="_blank" class="btn btn-primary mt-3">Accéder au Bot Telegram</a>
-                </div>
+    </div>
+</div>
+
+<!-- Quick Scan Live Output -->
+<div id="quick-result-card" class="card mb-4 d-none">
+    <div class="card-body">
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-2 gap-2">
+            <h5 class="card-title fw-bold mb-0">
+                <i class="bi bi-terminal-fill text-info me-2"></i>Résultat : <span id="quick-result-title" class="text-info"></span>
+            </h5>
+            <div class="d-flex gap-2">
+                <button id="quick-copy-btn" class="btn btn-outline-secondary btn-sm">
+                    <i class="bi bi-clipboard me-1"></i> Copier
+                </button>
+                <button id="quick-close-btn" class="btn btn-outline-secondary btn-sm" title="Fermer">
+                    <i class="bi bi-x-lg"></i>
+                </button>
             </div>
+        </div>
+        <div id="quick-results-console" class="console-box" style="min-height: 180px;">En attente des résultats...</div>
+        <div id="quick-download-links" class="mt-3 d-none d-flex flex-wrap gap-2">
+            <a href="#" id="quick-open-html" target="_blank" class="btn btn-outline-info btn-sm"><i class="bi bi-eye me-1"></i> Ouvrir HTML</a>
+            <a href="#" id="quick-download-txt" class="btn btn-secondary btn-sm" download><i class="bi bi-download me-1"></i> .txt</a>
+            <a href="#" id="quick-download-pdf" class="btn btn-danger btn-sm" download><i class="bi bi-file-pdf me-1"></i> .pdf</a>
+            <a href="#" id="quick-download-html" class="btn btn-info btn-sm text-dark" download><i class="bi bi-filetype-html me-1"></i> .html</a>
+        </div>
+    </div>
+</div>
+
+<!-- Recent Reports -->
+<div class="card">
+    <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5 class="card-title fw-bold mb-0">
+                <i class="bi bi-clock-history text-info me-2"></i>Derniers Rapports Générés
+            </h5>
+            <a href="{{ url_for('reports') }}" class="btn btn-outline-secondary btn-sm">Voir tous les rapports</a>
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead>
+                    <tr>
+                        <th>Fichier</th>
+                        <th>Format</th>
+                        <th>Taille</th>
+                        <th>Modifié</th>
+                        <th class="text-end">Actions</th>
+                    </tr>
+                </thead>
+                <tbody id="recent-reports-body">
+                    <tr><td colspan="5" class="text-body-secondary text-center py-3">Chargement...</td></tr>
+                </tbody>
+            </table>
         </div>
     </div>
 </div>
@@ -38,85 +198,248 @@
 {% block scripts %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    function updateTorStatus() {
-        fetch('/get_tor_status')
-            .then(response => response.json())
-            .then(data => {
-                const torStatusDiv = document.getElementById('tor-status');
-                const toggleButton = document.getElementById('toggle-tor-button');
-                if (data.tor_enabled) {
-                    let location_info = '';
-                    let flag_img = '';
-                    if (data.tor_ip_country_code) {
-                        flag_img = `<img src="https://flagcdn.com/16x12/${data.tor_ip_country_code.toLowerCase()}.png" alt="${data.tor_ip_country || 'Unknown Country'}" class="me-2">`;
-                    }
-                    if (data.tor_ip_country || data.tor_ip_city) {
-                        location_info += '(';
-                        if (data.tor_ip_country) {
-                            location_info += data.tor_ip_country;
-                        }
-                        if (data.tor_ip_country && data.tor_ip_city) {
-                            location_info += ', ';
-                        }
-                        if (data.tor_ip_city) {
-                            location_info += data.tor_ip_city;
-                        }
-                        location_info += ')';
-                    }
-                    torStatusDiv.innerHTML = `<span class="badge bg-success">Activé</span> ${flag_img}IP: ${data.tor_ip || 'Inconnue'} ${location_info}`;
-                    toggleButton.textContent = 'Désactiver TOR';
-                    toggleButton.classList.remove('btn-primary');
-                    toggleButton.classList.add('btn-warning');
-                } else {
-                    torStatusDiv.innerHTML = '<span class="badge bg-danger">Désactivé</span>';
-                    toggleButton.textContent = 'Activer TOR';
-                    toggleButton.classList.remove('btn-warning');
-                    toggleButton.classList.add('btn-primary');
-                }
-            })
-            .catch(() => {
-                document.getElementById('tor-status').innerHTML = '<span class="badge bg-warning text-dark">Erreur de connexion</span>';
-                document.getElementById('toggle-tor-button').textContent = 'Erreur TOR';
-            });
+    function renderApiKeyBadges(apiKeys) {
+        const container = document.getElementById('kpi-apikeys');
+        container.innerHTML = '';
+        const labels = [
+            ['shodan', 'Shodan'],
+            ['abuseipdb', 'AbuseIPDB'],
+            ['telegram_bot', 'TG Bot'],
+            ['telegram_chat', 'TG Chat'],
+        ];
+        labels.forEach(([key, label]) => {
+            const ok = Boolean(apiKeys && apiKeys[key]);
+            const badge = document.createElement('span');
+            badge.className = `badge ${ok ? 'bg-success' : 'bg-secondary'}`;
+            badge.textContent = `${ok ? '✓' : '✗'} ${label}`;
+            container.appendChild(badge);
+        });
     }
 
-    function updateBotStatus() {
-        fetch('/bot/status')
-            .then(response => response.json())
-            .then(data => {
-                const botStatusDiv = document.getElementById('bot-status');
-                if (data.running) {
-                    botStatusDiv.innerHTML = '<span class="badge bg-success">En ligne</span>';
-                } else {
-                    botStatusDiv.innerHTML = '<span class="badge bg-danger">Hors ligne</span>';
-                }
-            })
-            .catch(() => {
-                document.getElementById('bot-status').innerHTML = '<span class="badge bg-warning text-dark">Erreur de connexion</span>';
-            });
+    function renderRecentReports(reports) {
+        const tbody = document.getElementById('recent-reports-body');
+        tbody.innerHTML = '';
+        if (!reports || reports.length === 0) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-body-secondary text-center py-3">Aucun rapport généré pour le moment.</td></tr>';
+            return;
+        }
+        const badgeMap = { pdf: 'bg-danger', html: 'bg-info text-dark', txt: 'bg-secondary' };
+        reports.forEach(item => {
+            const tr = document.createElement('tr');
+
+            const tdName = document.createElement('td');
+            tdName.className = 'fw-medium';
+            tdName.textContent = item.name;
+
+            const tdExt = document.createElement('td');
+            const extBadge = document.createElement('span');
+            extBadge.className = `badge ${badgeMap[item.ext] || 'bg-secondary'} text-uppercase`;
+            extBadge.textContent = item.ext || 'file';
+            tdExt.appendChild(extBadge);
+
+            const tdSize = document.createElement('td');
+            tdSize.textContent = window.formatBytes(item.size);
+
+            const tdDate = document.createElement('td');
+            tdDate.className = 'text-body-secondary small';
+            tdDate.textContent = item.modified;
+
+            const tdActions = document.createElement('td');
+            tdActions.className = 'text-end text-nowrap';
+
+            const viewLink = document.createElement('a');
+            viewLink.href = `/view/report/${encodeURI(item.path)}`;
+            viewLink.target = '_blank';
+            viewLink.className = 'btn btn-sm btn-outline-secondary me-1';
+            viewLink.title = 'Ouvrir';
+            viewLink.innerHTML = '<i class="bi bi-eye"></i>';
+
+            const dlLink = document.createElement('a');
+            dlLink.href = `/download/${encodeURI(item.path)}`;
+            dlLink.className = 'btn btn-sm btn-outline-success me-1';
+            dlLink.title = 'Télécharger';
+            dlLink.innerHTML = '<i class="bi bi-download"></i>';
+
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'btn btn-sm btn-outline-danger';
+            delBtn.title = 'Supprimer';
+            delBtn.innerHTML = '<i class="bi bi-trash"></i>';
+            delBtn.addEventListener('click', () => deleteDashboardReport(item.path));
+
+            tdActions.append(viewLink, dlLink, delBtn);
+
+            tr.append(tdName, tdExt, tdSize, tdDate, tdActions);
+            tbody.appendChild(tr);
+        });
     }
 
-    async function toggleTor() {
-        const toggleButton = document.getElementById('toggle-tor-button');
-        toggleButton.disabled = true;
-        toggleButton.textContent = 'Mise à jour...';
+    async function deleteDashboardReport(reportPath) {
+        if (!confirm(`Supprimer le rapport "${reportPath}" ?`)) return;
         try {
-            const response = await fetch('/toggle_tor', { method: 'POST' });
-            if (!response.ok) throw new Error('Erreur lors de la bascule TOR');
-            await updateTorStatus(); // Refresh status after toggle
-        } catch (error) {
-            alert(`Erreur: ${error.message}`);
-        } finally {
-            toggleButton.disabled = false;
+            const resp = await fetch('/api/report/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ filenames: [reportPath] })
+            });
+            const data = await resp.json();
+            if (!resp.ok) throw new Error(data.error || 'Erreur lors de la suppression.');
+            window.showToast(data.message || 'Rapport supprimé.', 'success');
+            await updateDashboardStats();
+        } catch (err) {
+            window.showToast(err.message, 'danger');
         }
     }
 
+    async function updateDashboardStats() {
+        try {
+            const resp = await fetch('/api/dashboard/stats');
+            if (!resp.ok) return;
+            const data = await resp.json();
+            document.getElementById('kpi-reports').textContent = data.total_reports;
+            document.getElementById('kpi-sessions').textContent = data.total_sessions;
+            document.getElementById('kpi-jobs').textContent = data.active_jobs;
+            renderApiKeyBadges(data.api_keys);
+            renderRecentReports(data.recent_reports);
+        } catch (err) {
+            console.error(err);
+        }
+    }
+
+    async function updateTorStatus() {
+        try {
+            const response = await fetch('/get_tor_status');
+            const data = await response.json();
+            const torStatusDiv = document.getElementById('tor-status');
+            const toggleButton = document.getElementById('toggle-tor-button');
+            torStatusDiv.innerHTML = '';
+            if (data.tor_enabled) {
+                const loc = [data.tor_ip_country, data.tor_ip_city].filter(Boolean).join(', ');
+                const badge = document.createElement('span');
+                badge.className = 'badge bg-success me-2';
+                badge.textContent = 'Activé';
+                const info = document.createElement('span');
+                info.className = 'small';
+                info.textContent = `IP: ${data.tor_ip || 'Inconnue'}${loc ? ` (${loc})` : ''}`;
+                torStatusDiv.append(badge, info);
+                toggleButton.textContent = 'Désactiver TOR';
+                toggleButton.className = 'btn btn-warning btn-sm align-self-start';
+            } else {
+                const badge = document.createElement('span');
+                badge.className = 'badge bg-danger';
+                badge.textContent = 'Désactivé';
+                torStatusDiv.appendChild(badge);
+                toggleButton.textContent = 'Activer TOR';
+                toggleButton.className = 'btn btn-primary btn-sm align-self-start';
+            }
+        } catch {
+            document.getElementById('tor-status').innerHTML = '<span class="badge bg-warning text-dark">Erreur de connexion</span>';
+        }
+    }
+
+    async function updateBotStatus() {
+        try {
+            const response = await fetch('/bot/status');
+            const data = await response.json();
+            const botStatusDiv = document.getElementById('bot-status');
+            botStatusDiv.innerHTML = data.running
+                ? '<span class="badge bg-success">En ligne</span>'
+                : '<span class="badge bg-danger">Hors ligne</span>';
+        } catch {
+            document.getElementById('bot-status').innerHTML = '<span class="badge bg-warning text-dark">Erreur de connexion</span>';
+        }
+    }
+
+    document.getElementById('toggle-tor-button').addEventListener('click', async function() {
+        this.disabled = true;
+        try {
+            const resp = await fetch('/toggle_tor', { method: 'POST' });
+            if (!resp.ok) throw new Error('Erreur lors de la bascule TOR');
+            const data = await resp.json();
+            window.showToast(`TOR ${data.tor_enabled ? 'activé' : 'désactivé'}.`, 'info');
+            await updateTorStatus();
+        } catch (err) {
+            window.showToast(err.message, 'danger');
+        } finally {
+            this.disabled = false;
+        }
+    });
+
+    let quickRawOutput = '';
+    const quickResultCard = document.getElementById('quick-result-card');
+    const quickResultTitle = document.getElementById('quick-result-title');
+    const quickConsole = document.getElementById('quick-results-console');
+    const quickDownloadLinks = document.getElementById('quick-download-links');
+
+    document.getElementById('quick-copy-btn').addEventListener('click', () => {
+        window.copyToClipboard(quickRawOutput || quickConsole.textContent);
+    });
+    document.getElementById('quick-close-btn').addEventListener('click', () => {
+        quickResultCard.classList.add('d-none');
+    });
+
+    document.getElementById('quick-run-btn').addEventListener('click', async function() {
+        const target = document.getElementById('quick-target').value.trim();
+        const mod = document.getElementById('quick-module').value;
+        const useTor = document.getElementById('quick-use-tor').checked;
+        if (!target) {
+            window.showToast('Veuillez saisir une cible.', 'warning');
+            return;
+        }
+        const wrap = document.getElementById('quick-progress-wrap');
+        const bar = document.getElementById('quick-progress-bar');
+        const stage = document.getElementById('quick-stage');
+        this.disabled = true;
+        wrap.classList.remove('d-none');
+        bar.style.width = '10%';
+        stage.textContent = 'Démarrage...';
+
+        const modLabel = mod === 'full' ? 'AUDIT COMPLET' : mod.toUpperCase();
+        quickRawOutput = '';
+        quickResultTitle.textContent = `${modLabel} — ${target}${useTor ? ' (TOR)' : ''}`;
+        quickResultCard.classList.remove('d-none');
+        quickDownloadLinks.classList.add('d-none');
+        window.renderConsoleOutput(quickConsole, `[*] Exécution de ${modLabel} sur ${target}${useTor ? ' via TOR' : ''}...`);
+
+        try {
+            const job = await window.runAsyncScanJob(mod, target, (j) => {
+                bar.style.width = `${j.progress || 25}%`;
+                stage.textContent = j.stage || 'En cours...';
+            }, { use_tor: useTor });
+            quickRawOutput = job.output || '(Aucune sortie texte)';
+            window.renderConsoleOutput(quickConsole, quickRawOutput);
+            if (job.txt_file || job.pdf_file || job.html_file) {
+                quickDownloadLinks.classList.remove('d-none');
+                document.getElementById('quick-open-html').href = `/view/report/${encodeURI(job.html_file)}`;
+                document.getElementById('quick-download-txt').href = `/download/${encodeURI(job.txt_file)}`;
+                document.getElementById('quick-download-pdf').href = `/download/${encodeURI(job.pdf_file)}`;
+                document.getElementById('quick-download-html').href = `/download/${encodeURI(job.html_file)}`;
+            }
+            window.showToast(`Audit ${mod.toUpperCase()} terminé pour ${target} !`, 'success');
+            await updateDashboardStats();
+        } catch (err) {
+            quickRawOutput = `[-] Erreur : ${err.message}`;
+            window.renderConsoleOutput(quickConsole, quickRawOutput);
+            window.showToast(`Erreur : ${err.message}`, 'danger');
+        } finally {
+            this.disabled = false;
+            setTimeout(() => wrap.classList.add('d-none'), 1500);
+        }
+    });
+
+    document.getElementById('refresh-dashboard-btn').addEventListener('click', () => {
+        updateDashboardStats();
+        updateTorStatus();
+        updateBotStatus();
+        window.showToast('Tableau de bord actualisé.', 'info');
+    });
+
+    updateDashboardStats();
     updateTorStatus();
     updateBotStatus();
-    setInterval(updateTorStatus, 10000);
-    setInterval(updateBotStatus, 10000);
-
-    document.getElementById('toggle-tor-button').addEventListener('click', toggleTor);
+    setInterval(updateDashboardStats, 15000);
+    setInterval(updateTorStatus, 15000);
+    setInterval(updateBotStatus, 15000);
 });
 </script>
 {% endblock %}

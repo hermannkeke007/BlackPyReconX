@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/Python-3.10%2B-blue" alt="Python Version">
-  <img src="https://img.shields.io/badge/License-MIT-green" alt="License">
+  <img src="https://img.shields.io/badge/License-GPLv3-green" alt="License">
   <img src="https://img.shields.io/badge/Version-1.0-blue.svg" alt="Version">
   <img src="https://img.shields.io/badge/Status-En%20D%C3%A9veloppement-orange" alt="Status">
 </p>
@@ -213,6 +213,6 @@ Les contributions sont les bienvenues ! Si vous souhaitez améliorer le projet, 
 
 ## 📄 Licence
 
-Ce projet est sous licence MIT. Voir le fichier `LICENSE` pour plus de détails.
+Ce projet est sous licence GNU GPL v3. Voir le fichier `LICENSE` pour plus de détails.
 
 ---

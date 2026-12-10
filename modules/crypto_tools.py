@@ -79,47 +79,47 @@ def _hide_data_in_image(image, secret_data):
 
 def _reveal_data_from_image(image):
     """
-    Extrait les données binaires cachées en lisant d'abord la longueur.
-    Version simplifiée et plus robuste.
+    Extrait les données binaires cachées en lisant d'abord l'en-tête 32 bits de longueur,
+    puis uniquement le nombre de bits nécessaires (sans parcourir toute l'image).
     """
     pixels = image.load()
-    binary_data_str = ""
-    
-    # 1. Extraire tous les bits LSB de l'image
-    for y in range(image.height):
-        for x in range(image.width):
-            r, g, b = pixels[x, y]
-            binary_data_str += str(r & 1)
-            binary_data_str += str(g & 1)
-            binary_data_str += str(b & 1)
+    width, height = image.size
+    max_bits = width * height * 3
+    if max_bits < 32:
+        return b''
 
-    # 2. Lire les 32 premiers bits pour la longueur
-    if len(binary_data_str) < 32:
-        return b'' # Pas assez de données pour même contenir la longueur
-    
-    data_len_in_bytes = int(binary_data_str[:32], 2)
-    total_bits_to_read = 32 + (data_len_in_bytes * 8)
-
-    if len(binary_data_str) < total_bits_to_read:
-        return b'' # L'image ne contient pas toutes les données annoncées
-
-    # 3. Extraire les données secrètes
-    secret_binary_data = binary_data_str[32:total_bits_to_read]
-    
-    all_bytes = [secret_binary_data[i:i+8] for i in range(0, len(secret_binary_data), 8)]
-    
+    bit_buffer = 0
+    bit_count = 0
+    header_bytes = bytearray()
     revealed_data = bytearray()
-    for byte_str in all_bytes:
-        if len(byte_str) == 8:
-            revealed_data.append(int(byte_str, 2))
-            
-    return bytes(revealed_data)
+    expected_len = None
+
+    for y in range(height):
+        for x in range(width):
+            for channel in pixels[x, y][:3]:
+                bit_buffer = (bit_buffer << 1) | (channel & 1)
+                bit_count += 1
+                if bit_count == 8:
+                    if expected_len is None:
+                        header_bytes.append(bit_buffer)
+                        if len(header_bytes) == 4:
+                            expected_len = int.from_bytes(header_bytes, 'big')
+                            if expected_len == 0 or (32 + expected_len * 8) > max_bits:
+                                return b''
+                    else:
+                        revealed_data.append(bit_buffer)
+                        if len(revealed_data) == expected_len:
+                            return bytes(revealed_data)
+                    bit_buffer = 0
+                    bit_count = 0
+
+    return b''
 
 def stegano_hide_file(image_path, file_to_hide_path, output_image_path):
     """
     Fonction principale pour cacher un fichier dans une image.
     """
-    utils.log_message('*', f"T tentative de cacher '{file_to_hide_path}' dans '{image_path}'...")
+    utils.log_message('*', f"Tentative de cacher '{file_to_hide_path}' dans '{image_path}'...")
     try:
         with Image.open(image_path, 'r') as image:
             utils.log_message('*', f"Image '{image_path}' chargée. Dimensions: {image.size}")
@@ -146,7 +146,7 @@ def stegano_reveal_file(image_path, output_file_path):
     """
     Fonction principale pour révéler un fichier caché dans une image.
     """
-    utils.log_message('*', f"T tentative de révéler les données de '{image_path}'...")
+    utils.log_message('*', f"Tentative de révéler les données de '{image_path}'...")
     try:
         with Image.open(image_path, 'r') as image:
             utils.log_message('*', f"Image '{image_path}' chargée pour révélation. Dimensions: {image.size}")

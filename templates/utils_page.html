@@ -2,64 +2,82 @@
 {% block title %}Utilitaires{% endblock %}
 
 {% block content %}
-<h1 class="h2">Utilitaires</h1>
-<p>Outils divers pour la sécurité et l'analyse.</p>
+<div class="mb-4">
+    <h1 class="h3 fw-bold mb-1">Utilitaires</h1>
+    <p class="text-body-secondary mb-0">Stéganographie LSB rapide et capture de paquets réseau en temps réel.</p>
+</div>
 
-<div class="row">
+<div class="row g-3">
     <!-- Steganography -->
-    <div class="col-lg-6 mb-4">
+    <div class="col-lg-6">
         <div class="card h-100">
             <div class="card-body">
-                <h5 class="card-title fw-bold">Stéganographie</h5>
-                <p>Cachez ou révélez des fichiers secrets dans des images.</p>
-                
-                <h6 class="mt-3 fw-bold">Cacher un Fichier</h6>
-                <form action="/stegano/hide" method="post" enctype="multipart/form-data">
+                <h5 class="card-title fw-bold mb-1"><i class="bi bi-image-fill text-info me-2"></i>Stéganographie LSB</h5>
+                <p class="text-body-secondary small mb-3">Dissimulez ou extrayez des fichiers secrets dans des images PNG/JPG.</p>
+
+                <h6 class="text-info text-uppercase small fw-semibold mt-2 mb-2">Cacher un fichier</h6>
+                <form action="/stegano/hide" method="post" enctype="multipart/form-data" id="stegano-hide-form">
                     <div class="mb-2">
-                        <label for="hide-image" class="form-label fw-bold">Image de couverture</label>
-                        <input class="form-control" type="file" id="hide-image" name="image" accept="image/png, image/jpeg" required>
+                        <label for="hide-image" class="form-label fw-semibold small">Image de couverture</label>
+                        <input class="form-control form-control-sm" type="file" id="hide-image" name="image" accept="image/png, image/jpeg" required>
                     </div>
-                    <div class="mb-2">
-                        <label for="hide-file" class="form-label fw-bold">Fichier à cacher</label>
-                        <input class="form-control" type="file" id="hide-file" name="secret" required>
+                    <div class="mb-3">
+                        <label for="hide-file" class="form-label fw-semibold small">Fichier secret</label>
+                        <input class="form-control form-control-sm" type="file" id="hide-file" name="secret" required>
                     </div>
-                    <button type="submit" class="btn btn-primary">Cacher & Télécharger</button>
+                    <button type="submit" class="btn btn-primary btn-sm">
+                        <i class="bi bi-lock-fill me-1"></i> Cacher & Télécharger
+                    </button>
                 </form>
 
-                <hr>
+                <hr class="border-secondary border-opacity-25 my-4">
 
-                <h6 class="mt-3 fw-bold">Révéler un Fichier</h6>
-                <form action="/stegano/reveal" method="post" enctype="multipart/form-data">
-                    <div class="mb-2">
-                        <label for="reveal-image" class="form-label fw-bold">Image stéganographiée</label>
-                        <input class="form-control" type="file" id="reveal-image" name="image" accept="image/png" required>
+                <h6 class="text-info text-uppercase small fw-semibold mb-2">Révéler un fichier</h6>
+                <form action="/stegano/reveal" method="post" enctype="multipart/form-data" id="stegano-reveal-form">
+                    <div class="mb-3">
+                        <label for="reveal-image" class="form-label fw-semibold small">Image stéganographiée</label>
+                        <input class="form-control form-control-sm" type="file" id="reveal-image" name="image" accept="image/png" required>
                     </div>
-                    <button type="submit" class="btn btn-info">Révéler & Télécharger</button>
+                    <button type="submit" class="btn btn-info btn-sm text-dark fw-semibold">
+                        <i class="bi bi-unlock-fill me-1"></i> Révéler & Télécharger
+                    </button>
                 </form>
             </div>
         </div>
     </div>
 
     <!-- Sniffer -->
-    <div class="col-lg-6 mb-4">
+    <div class="col-lg-6">
         <div class="card h-100">
-            <div class="card-body">
-                <h5 class="card-title fw-bold">Sniffer Réseau</h5>
-                <div class="mb-3">
-                    <label for="sniffer-iface" class="form-label fw-bold">Interface</label>
-                    <select id="sniffer-iface" class="form-select">
+            <div class="card-body d-flex flex-column">
+                <div class="d-flex justify-content-between align-items-center mb-3">
+                    <h5 class="card-title fw-bold mb-0"><i class="bi bi-activity text-info me-2"></i>Sniffer Réseau</h5>
+                    <span id="sniffer-badge" class="badge bg-secondary">Inactif</span>
+                </div>
+
+                <div class="mb-2">
+                    <label for="sniffer-iface" class="form-label fw-semibold small">Interface réseau</label>
+                    <select id="sniffer-iface" class="form-select form-select-sm">
                         <option>Chargement...</option>
                     </select>
                 </div>
                 <div class="mb-3">
-                    <label for="sniffer-filter" class="form-label fw-bold">Filtre (BPF)</label>
-                    <input type="text" id="sniffer-filter" class="form-control" placeholder="Ex: port 80">
+                    <label for="sniffer-filter" class="form-label fw-semibold small">Filtre BPF (optionnel)</label>
+                    <input type="text" id="sniffer-filter" class="form-control form-control-sm" placeholder="Ex: tcp port 80 ou udp port 53">
                 </div>
-                <div class="d-flex gap-2">
-                    <button id="start-sniff" class="btn btn-primary">Démarrer</button>
-                    <button id="stop-sniff" class="btn btn-danger">Arrêter</button>
+                <div class="d-flex flex-wrap gap-2 mb-3">
+                    <button id="start-sniff" class="btn btn-primary btn-sm">
+                        <i class="bi bi-play-fill me-1"></i> Démarrer
+                    </button>
+                    <button id="stop-sniff" class="btn btn-danger btn-sm" disabled>
+                        <i class="bi bi-stop-fill me-1"></i> Arrêter
+                    </button>
+                    <button id="copy-sniff" class="btn btn-outline-secondary btn-sm ms-auto">
+                        <i class="bi bi-clipboard me-1"></i> Copier
+                    </button>
                 </div>
-                <pre id="sniffer-output" class="bg-light p-3 rounded mt-3" style="min-height: 150px; max-height: 300px; overflow-y: auto;">Les paquets apparaîtront ici...</pre>
+
+                <div id="sniffer-output" class="console-box flex-grow-1" style="min-height: 200px; max-height: 320px;">Les paquets capturés apparaîtront ici...</div>
             </div>
         </div>
     </div>
@@ -69,59 +87,46 @@
 {% block scripts %}
 <script>
 document.addEventListener('DOMContentLoaded', function() {
-    // --- Steganography Reveal Logic ---
-    const revealForm = document.querySelector('form[action="/stegano/reveal"]');
+    // --- Steganography Reveal ---
+    const revealForm = document.getElementById('stegano-reveal-form');
     if (revealForm) {
         revealForm.addEventListener('submit', async function(event) {
-            event.preventDefault(); // Prevent default form submission
-
-            const formData = new FormData(revealForm);
+            event.preventDefault();
+            const submitBtn = revealForm.querySelector('button[type="submit"]');
+            submitBtn.disabled = true;
 
             try {
                 const response = await fetch('/stegano/reveal', {
                     method: 'POST',
-                    body: formData
+                    body: new FormData(revealForm)
                 });
+                const contentType = response.headers.get('content-type') || '';
 
-                // Check if the response is a file download (success) or JSON (error/no data)
-                const contentType = response.headers.get('content-type');
-                if (contentType && contentType.includes('application/json')) {
+                if (contentType.includes('application/json')) {
                     const data = await response.json();
-                    if (data.status === 'error') {
-                        alert(`Erreur de Révélation: ${data.message}`); // Display pop-up for error
-                    } else {
-                        // This case should ideally not happen if status is 'error' for non-file responses.
-                        // For other JSON messages, handle accordingly.
-                        alert(`Information: ${data.message}`);
-                    }
+                    window.showToast(data.message || 'Aucune donnée cachée trouvée.', data.status === 'error' ? 'warning' : 'info');
                 } else if (response.ok) {
-                    // Assume it's a file download
                     const blob = await response.blob();
-                    const contentDisposition = response.headers.get('Content-Disposition');
-                    let filename = 'revealed_secret.dat'; // Default filename
-                    if (contentDisposition) {
-                        const filenameMatch = contentDisposition.match(/filename="?([^"]+)"?/);
-                        if (filenameMatch && filenameMatch[1]) {
-                            filename = filenameMatch[1];
-                        }
-                    }
-                    
+                    const cd = response.headers.get('Content-Disposition') || '';
+                    const match = cd.match(/filename="?([^"]+)"?/);
+                    const filename = match && match[1] ? match[1] : 'revealed_secret.dat';
+
                     const url = window.URL.createObjectURL(blob);
                     const a = document.createElement('a');
-                    a.style.display = 'none';
                     a.href = url;
                     a.download = filename;
                     document.body.appendChild(a);
                     a.click();
+                    a.remove();
                     window.URL.revokeObjectURL(url);
-                    alert(`Succès : Le fichier secret "${filename}" a été téléchargé.`);
+                    window.showToast(`Fichier secret "${filename}" extrait et téléchargé.`, 'success');
                 } else {
-                    alert(`Une erreur inattendue est survenue (${response.status} ${response.statusText}).`);
+                    window.showToast(`Erreur inattendue (${response.status}).`, 'danger');
                 }
-
             } catch (error) {
-                console.error('Error during fetch:', error);
-                alert(`Une erreur réseau est survenue: ${error.message}`);
+                window.showToast(`Erreur réseau : ${error.message}`, 'danger');
+            } finally {
+                submitBtn.disabled = false;
             }
         });
     }
@@ -130,41 +135,48 @@ document.addEventListener('DOMContentLoaded', function() {
     const startSniffBtn = document.getElementById('start-sniff');
     const stopSniffBtn = document.getElementById('stop-sniff');
     const snifferOutput = document.getElementById('sniffer-output');
+    const snifferBadge = document.getElementById('sniffer-badge');
     let snifferInterval = null;
+    let snifferBuffer = '';
+
+    document.getElementById('copy-sniff').addEventListener('click', () => {
+        window.copyToClipboard(snifferBuffer || snifferOutput.textContent);
+    });
 
     async function loadInterfaces() {
+        const select = document.getElementById('sniffer-iface');
         try {
             const response = await fetch('/api/interfaces');
             const interfaces = await response.json();
             if (!response.ok) throw new Error(interfaces.error || 'Erreur inconnue');
 
-            const select = document.getElementById('sniffer-iface');
             select.innerHTML = '';
-            if (interfaces.length === 0) {
-                select.innerHTML = '<option value="">Aucune interface</option>';
+            const valid = interfaces.filter(i => i.ip && i.ip !== 'N/A');
+            if (valid.length === 0) {
+                select.innerHTML = '<option value="">Aucune interface active</option>';
                 return;
             }
-            interfaces.forEach(iface => {
-                if (iface.ip !== 'N/A') {
-                    const option = document.createElement('option');
-                    option.value = iface.name;
-                    option.textContent = `${iface.friendly_name} (${iface.ip})`;
-                    select.appendChild(option);
-                }
+            valid.forEach(iface => {
+                const option = document.createElement('option');
+                option.value = iface.name;
+                option.textContent = `${iface.friendly_name} (${iface.ip})`;
+                select.appendChild(option);
             });
         } catch (error) {
-            console.error("Erreur chargement interfaces:", error);
-            document.getElementById('sniffer-iface').innerHTML = '<option value="">Erreur</option>';
+            select.innerHTML = '<option value="">Erreur de chargement</option>';
+            window.showToast(`Interfaces : ${error.message}`, 'danger');
         }
     }
 
     startSniffBtn.addEventListener('click', async () => {
         const iface = document.getElementById('sniffer-iface').value;
         const filter = document.getElementById('sniffer-filter').value;
-        
+
         startSniffBtn.disabled = true;
-        snifferOutput.textContent = "Démarrage de la capture...";
-        
+        stopSniffBtn.disabled = false;
+        snifferBuffer = '[*] Démarrage de la capture...\n';
+        window.renderConsoleOutput(snifferOutput, snifferBuffer);
+
         try {
             const response = await fetch('/sniffer/start', {
                 method: 'POST',
@@ -172,27 +184,39 @@ document.addEventListener('DOMContentLoaded', function() {
                 body: JSON.stringify({ iface, filter })
             });
             const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Erreur inconnue');
-            
-            snifferOutput.textContent = data.message + '\n';
+            if (!response.ok || data.error) throw new Error(data.error || 'Erreur inconnue');
+
+            snifferBadge.className = 'badge bg-success';
+            snifferBadge.textContent = 'En écoute';
+            snifferBuffer = `[+] ${data.message}\n`;
+            window.renderConsoleOutput(snifferOutput, snifferBuffer);
+            window.showToast(data.message, 'success');
             snifferInterval = setInterval(updateSnifferStatus, 2000);
         } catch (error) {
-            snifferOutput.textContent = `Erreur: ${error.message}`;
+            snifferBuffer = `[-] Erreur: ${error.message}`;
+            window.renderConsoleOutput(snifferOutput, snifferBuffer);
+            window.showToast(error.message, 'danger');
             startSniffBtn.disabled = false;
+            stopSniffBtn.disabled = true;
         }
     });
 
     stopSniffBtn.addEventListener('click', async () => {
         startSniffBtn.disabled = false;
+        stopSniffBtn.disabled = true;
         if (snifferInterval) clearInterval(snifferInterval);
-        
+
         try {
             const response = await fetch('/sniffer/stop', { method: 'POST' });
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Erreur inconnue');
-            snifferOutput.textContent += `\n${data.message}`;
+            snifferBadge.className = 'badge bg-secondary';
+            snifferBadge.textContent = 'Inactif';
+            snifferBuffer += `\n[+] ${data.message}`;
+            window.renderConsoleOutput(snifferOutput, snifferBuffer);
+            window.showToast(data.message, 'info');
         } catch (error) {
-            snifferOutput.textContent += `\nErreur: ${error.message}`;
+            window.showToast(`Erreur arrêt : ${error.message}`, 'danger');
         }
     });
 
@@ -202,14 +226,19 @@ document.addEventListener('DOMContentLoaded', function() {
             const data = await response.json();
             if (!response.ok) throw new Error(data.error || 'Erreur inconnue');
 
-            if (data.packets.length > 0) {
-                snifferOutput.textContent += data.packets.join('\n') + '\n';
+            if (data.packets && data.packets.length > 0) {
+                snifferBuffer += data.packets.join('\n') + '\n';
+                window.renderConsoleOutput(snifferOutput, snifferBuffer);
                 snifferOutput.scrollTop = snifferOutput.scrollHeight;
             }
             if (!data.running && snifferInterval) {
                 clearInterval(snifferInterval);
+                snifferBadge.className = 'badge bg-secondary';
+                snifferBadge.textContent = 'Inactif';
+                startSniffBtn.disabled = false;
+                stopSniffBtn.disabled = true;
             }
-        } catch (error) {
+        } catch {
             if (snifferInterval) clearInterval(snifferInterval);
         }
     }

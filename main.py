@@ -10,9 +10,21 @@
 # avec ce programme. Si non, voir <https://www.gnu.org/licenses/>.
 
 import argparse
+import subprocess
 import sys
 import os
 import time
+
+# Basculer automatiquement vers le venv du projet si disponible (évite ModuleNotFoundError)
+_VENV_PYTHON = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    'venv',
+    'Scripts' if sys.platform == 'win32' else 'bin',
+    'python.exe' if sys.platform == 'win32' else 'python',
+)
+if os.path.exists(_VENV_PYTHON) and os.path.normcase(os.path.abspath(sys.executable)) != os.path.normcase(os.path.abspath(_VENV_PYTHON)):
+    sys.exit(subprocess.call([_VENV_PYTHON] + sys.argv))
+
 from rich.console import Console
 from rich.panel import Panel
 from modules import osint, scanner, exploit_web, exploit_sys, exfiltration, reporting, utils, dos, bruteforce, sniffer, crypto_tools, wireless
@@ -45,11 +57,28 @@ def main():
         """
     )
 
+    tor_parent = argparse.ArgumentParser(add_help=False)
+    tor_parent.add_argument(
+        "--tor",
+        action="store_true",
+        default=argparse.SUPPRESS,
+        help="Forcer l'utilisation de TOR pour cette session.",
+    )
+
     subparsers = parser.add_subparsers(dest="module", help="Modules disponibles")
+
+    # Subparser pour Audit Complet Automatisé
+    audit_parser = subparsers.add_parser(
+        "audit",
+        parents=[tor_parent],
+        help="Lance un audit complet automatisé (OSINT + Scan de ports + Analyse Web + Rapport consolidé)."
+    )
+    audit_parser.add_argument("--target", help="Cible de l'audit (domaine ou IP)", required=True)
 
     # Subparser pour OSINT
     osint_parser = subparsers.add_parser(
-        "osint", 
+        "osint",
+        parents=[tor_parent],
         help="""
         Lance le module de reconnaissance en sources ouvertes (OSINT), y compris la géolocalisation IP.
         Ce module collecte des informations publiques sur une cible, telles que les sous-domaines,
@@ -62,7 +91,8 @@ def main():
 
     # Subparser pour Scan
     scan_parser = subparsers.add_parser(
-        "scan", 
+        "scan",
+        parents=[tor_parent],
         help="""
         Lance le module de scan de ports et services.
         Ce module identifie les ports ouverts sur la cible, les services associés,
@@ -73,7 +103,8 @@ def main():
 
     # Subparser pour Web
     web_parser = subparsers.add_parser(
-        "web", 
+        "web",
+        parents=[tor_parent],
         help="""
         Lance le module de test de vulnérabilités web.
         Ce module est conçu pour identifier des failles courantes dans les applications web,
@@ -170,7 +201,7 @@ def main():
         Utile pour l'analyse de protocole ou la détection d'activités suspectes.
         """
     )
-    sniffer_parser.add_argument("--iface", choices=['eth0', 'wi-fi', 'bluetooth', 'loopback'], help="Interface réseau à écouter", required=True)
+    sniffer_parser.add_argument("--iface", help="Interface réseau à écouter (ex: eth0, wlan0, Wi-Fi)", required=True)
     sniffer_parser.add_argument("--filter", help="Filtre de capture (format BPF)")
     sniffer_parser.add_argument("--count", type=int, default=0, help="Nombre de paquets à capturer (0 pour infini)")
     sniffer_parser.add_argument("--output", help="Fichier de sortie pour la capture (.pcap)")
@@ -256,7 +287,7 @@ def main():
         sys.exit(1)
 
     # L'utilisation de TOR en CLI est maintenant totalement indépendante.
-    use_tor_flag = args.tor
+    use_tor_flag = bool(getattr(args, 'tor', False))
     if use_tor_flag:
         utils.log_message('*', "TOR activé via l'argument --tor pour cette session uniquement.")
 
@@ -264,12 +295,12 @@ def main():
     # en fonction de l'utilisation de TOR.
     # Pour l'instant, on initialise pour tous les modules potentiellement concernés.
     # Dans une version future, on pourrait rendre cela plus granulaire.
-    if args.module in ['osint', 'scan', 'web', 'dos', 'bruteforce']:
+    if args.module in ['osint', 'scan', 'web', 'dos', 'bruteforce', 'audit']:
         try:
             current_session = utils.get_requests_session(force_tor=use_tor_flag)
-            if args.module == 'osint':
+            if args.module in ('osint', 'audit'):
                 osint.session = current_session
-            if args.module == 'web':
+            if args.module in ('web', 'audit'):
                 exploit_web.session = current_session
             if args.module == 'bruteforce':
                 bruteforce.session = current_session
@@ -297,7 +328,14 @@ def main():
 
 
     # Dispatch des commandes
-    if args.module == "osint":
+    if args.module == "audit":
+        utils.log_message('*', f"Lancement de l'audit complet automatisé sur {args.target} (TOR={'actif' if use_tor_flag else 'inactif'})...")
+        osint.run(args.target, session_dir, geo_flag=True, req_session=current_session)
+        scanner.run(args.target, session_dir, use_tor=use_tor_flag)
+        exploit_web.run(args.target, session_dir, req_session=current_session)
+        report_needed = True
+
+    elif args.module == "osint":
         utils.log_message('*', "Lancement du module OSINT...")
         osint.run(args.target, session_dir, geo_flag=args.geo)
         report_needed = True
@@ -458,6 +496,12 @@ def main():
             else:
                 utils.log_message('!', "No networks found or an error occurred during scan.")
         
+    if report_needed and session_dir:
+        target_for_report = getattr(args, 'target', None) or args.module
+        utils.log_message('*', "Génération automatique du rapport de session...")
+        txt_file, pdf_file, html_file = reporting.run(target_for_report, session_dir)
+        utils.log_message('+', f"Rapports générés : {txt_file}, {pdf_file}, {html_file}")
+
     utils.log_message('+', "Opérations terminées.")
 
 if __name__ == "__main__":

@@ -2,31 +2,53 @@
 {% block title %}Analyse Web{% endblock %}
 
 {% block content %}
-<h1 class="h2">Analyse de Vulnérabilités Web</h1>
-<p>Lancez des scans de vulnérabilités (XSS, LFI, En-têtes de sécurité...) sur une URL cible.</p>
+<div class="mb-4">
+    <h1 class="h3 fw-bold mb-1">Analyse de Vulnérabilités Web</h1>
+    <p class="text-body-secondary mb-0">Audit des en-têtes de sécurité HTTP, formulaires XSS, LFI, SQLi basiques et chemins sensibles.</p>
+</div>
 
-<div class="card mt-4">
+<div class="card">
     <div class="card-body">
-        <h5 class="card-title fw-bold">Panneau de Contrôle</h5>
-        <div class="mb-3">
-            <label for="target" class="form-label fw-bold">URL Cible</label>
-            <input type="text" class="form-control" id="target" placeholder="Ex: http://testphp.vulnweb.com">
+        <h5 class="card-title fw-bold mb-3"><i class="bi bi-globe2 text-info me-2"></i>Panneau de Contrôle</h5>
+        <div class="row g-2 align-items-end">
+            <div class="col-md-9">
+                <label for="target" class="form-label fw-semibold">URL Cible</label>
+                <input type="text" class="form-control" id="target" placeholder="Ex: http://testphp.vulnweb.com">
+            </div>
+            <div class="col-md-3">
+                <button id="run-button" class="btn btn-primary w-100">
+                    <i class="bi bi-play-fill me-1"></i> Lancer l'Analyse
+                </button>
+            </div>
         </div>
-        <button id="run-button" class="btn btn-primary">Lancer l'Analyse Web</button>
+
+        <div id="web-progress-wrap" class="mt-3 d-none">
+            <div class="d-flex justify-content-between small mb-1">
+                <span id="web-stage" class="text-info fw-medium">Initialisation...</span>
+                <span id="web-percent" class="text-body-secondary">0%</span>
+            </div>
+            <div class="progress" style="height: 8px;">
+                <div id="web-progress-bar" class="progress-bar progress-bar-striped progress-bar-animated bg-info" style="width: 5%;"></div>
+            </div>
+        </div>
     </div>
 </div>
 
 <div class="card mt-4">
     <div class="card-body">
-        <h5 class="card-title fw-bold">Résultats</h5>
-        <div id="loader" style="display: none;" class="spinner-border text-primary" role="status">
-            <span class="visually-hidden">Loading...</span>
+        <div class="d-flex justify-content-between align-items-center mb-3">
+            <h5 class="card-title fw-bold mb-0"><i class="bi bi-terminal-fill text-info me-2"></i>Résultats de l'Audit</h5>
+            <button id="copy-web-results" class="btn btn-outline-secondary btn-sm">
+                <i class="bi bi-clipboard me-1"></i> Copier
+            </button>
         </div>
-        <pre id="results" class="bg-light p-3 rounded" style="min-height: 200px;">Les résultats apparaîtront ici...</pre>
-        <div id="download-links" style="display: none;" class="mt-3">
-            <a href="#" id="download-txt" class="btn btn-secondary" download>Télécharger .txt</a>
-            <a href="#" id="download-pdf" class="btn btn-danger" download>Télécharger .pdf</a>
-            <a href="#" id="download-html" class="btn btn-info" download>Télécharger .html</a>
+        <div id="results" class="console-box" style="min-height: 240px;">Les résultats apparaîtront ici...</div>
+
+        <div id="download-links" class="mt-3 d-none d-flex flex-wrap gap-2">
+            <a href="#" id="open-html" target="_blank" class="btn btn-outline-info btn-sm"><i class="bi bi-eye me-1"></i> Ouvrir HTML</a>
+            <a href="#" id="download-txt" class="btn btn-secondary btn-sm" download><i class="bi bi-download me-1"></i> .txt</a>
+            <a href="#" id="download-pdf" class="btn btn-danger btn-sm" download><i class="bi bi-file-pdf me-1"></i> .pdf</a>
+            <a href="#" id="download-html" class="btn btn-info btn-sm text-dark" download><i class="bi bi-filetype-html me-1"></i> .html</a>
         </div>
     </div>
 </div>
@@ -36,52 +58,59 @@
 <script>
 document.addEventListener('DOMContentLoaded', function() {
     const runButton = document.getElementById('run-button');
-    const loader = document.getElementById('loader');
     const resultsDiv = document.getElementById('results');
     const downloadLinks = document.getElementById('download-links');
+    const progressWrap = document.getElementById('web-progress-wrap');
+    const progressBar = document.getElementById('web-progress-bar');
+    const stageEl = document.getElementById('web-stage');
+    const percentEl = document.getElementById('web-percent');
+    let rawOutput = '';
 
-    runButton.addEventListener('click', async function() {
-        runButton.disabled = true;
-        loader.style.display = 'block';
-        resultsDiv.textContent = 'Lancement du module...';
-        downloadLinks.style.display = 'none';
-
-        await runModule('web');
-
-        runButton.disabled = false;
-        loader.style.display = 'none';
+    document.getElementById('copy-web-results').addEventListener('click', () => {
+        window.copyToClipboard(rawOutput || resultsDiv.textContent);
     });
 
-    async function runModule(moduleName) {
-        const target = document.getElementById('target').value;
+    runButton.addEventListener('click', async function() {
+        const target = document.getElementById('target').value.trim();
         if (!target) {
-            alert('Veuillez spécifier une cible.');
+            window.showToast('Veuillez spécifier une URL cible.', 'warning');
             return;
         }
 
+        runButton.disabled = true;
+        progressWrap.classList.remove('d-none');
+        downloadLinks.classList.add('d-none');
+        rawOutput = '';
+        window.renderConsoleOutput(resultsDiv, `[*] Analyse Web démarrée sur ${target}...`);
+
         try {
-            const response = await fetch('/run_module', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ module: moduleName, target: target })
+            const job = await window.runAsyncScanJob('web', target, (j) => {
+                const pct = j.progress || 20;
+                progressBar.style.width = `${pct}%`;
+                percentEl.textContent = `${pct}%`;
+                stageEl.textContent = j.stage || 'Analyse en cours...';
             });
 
-            const data = await response.json();
-            if (!response.ok) throw new Error(data.error || 'Erreur inconnue');
+            rawOutput = job.output || '(Aucune sortie)';
+            window.renderConsoleOutput(resultsDiv, rawOutput);
 
-            resultsDiv.textContent = data.output;
-            
-            if (data.txt_file || data.pdf_file || data.html_file) {
-                downloadLinks.style.display = 'block';
-                document.getElementById('download-txt').href = `/download/${data.txt_file}`;
-                document.getElementById('download-pdf').href = `/download/${data.pdf_file}`;
-                document.getElementById('download-html').href = `/download/${data.html_file}`;
+            if (job.txt_file || job.pdf_file || job.html_file) {
+                downloadLinks.classList.remove('d-none');
+                document.getElementById('open-html').href = `/view/report/${encodeURI(job.html_file)}`;
+                document.getElementById('download-txt').href = `/download/${encodeURI(job.txt_file)}`;
+                document.getElementById('download-pdf').href = `/download/${encodeURI(job.pdf_file)}`;
+                document.getElementById('download-html').href = `/download/${encodeURI(job.html_file)}`;
             }
-
-        } catch (error) {
-            resultsDiv.textContent = `Erreur sur ${moduleName}: ${error.message}`;
+            window.showToast('Analyse Web terminée et rapports générés.', 'success');
+        } catch (err) {
+            rawOutput = `[-] Erreur : ${err.message}`;
+            window.renderConsoleOutput(resultsDiv, rawOutput);
+            window.showToast(err.message, 'danger');
+        } finally {
+            runButton.disabled = false;
+            setTimeout(() => progressWrap.classList.add('d-none'), 1200);
         }
-    }
+    });
 });
 </script>
 {% endblock %}

@@ -5,6 +5,13 @@ import sys
 import time
 
 from modules import utils
+log_message = utils.log_message
+
+_IFACE_PATTERN = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9._-]{0,14}$')
+
+def is_valid_interface_name(interface) -> bool:
+    """Valide strictement un nom d'interface réseau (bloque toute injection d'option CLI)."""
+    return isinstance(interface, str) and bool(_IFACE_PATTERN.match(interface))
 
 # --- Platform-specific implementations ---
 
@@ -247,6 +254,9 @@ def list_interfaces():
 
 def enable_monitor_mode(interface):
     """Enables monitor mode for the given interface."""
+    if not is_valid_interface_name(interface):
+        log_message('!', f"Nom d'interface invalide refusé : {interface!r}")
+        return False, None
     if sys.platform.startswith('linux'):
         return _enable_monitor_mode_linux(interface)
     else:
@@ -255,6 +265,9 @@ def enable_monitor_mode(interface):
 
 def disable_monitor_mode(interface):
     """Disables monitor mode for the given interface."""
+    if not is_valid_interface_name(interface):
+        log_message('!', f"Nom d'interface invalide refusé : {interface!r}")
+        return False
     if sys.platform.startswith('linux'):
         return _disable_monitor_mode_linux(interface)
     else:
@@ -263,6 +276,9 @@ def disable_monitor_mode(interface):
 
 def scan_networks(interface, duration=10):
     """Scans for Wi-Fi networks."""
+    if not is_valid_interface_name(interface):
+        log_message('!', f"Nom d'interface invalide refusé : {interface!r}")
+        return []
     if sys.platform.startswith('linux'):
         return _scan_networks_linux(interface, duration)
     else:

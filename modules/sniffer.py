@@ -20,6 +20,7 @@ from rich.console import Console
 from rich.table import Table
 import threading
 import json
+import os
 import time
 import subprocess
 import re
@@ -31,6 +32,8 @@ sniffer_state = {
     "running": False,
     "thread": None,
     "packets": [],
+    "raw_packets": [],
+    "pcap_output": None,
     "lock": threading.Lock(),
     "output_file": "outputs/sniffed_packets.json"
 }
@@ -78,6 +81,8 @@ def packet_callback(packet):
     """Fonction appelée pour chaque paquet capturé."""
     with sniffer_state["lock"]:
         sniffer_state["packets"].append(packet.summary())
+        if sniffer_state["pcap_output"]:
+            sniffer_state["raw_packets"].append(packet)
 
 def run_sniffer(iface, filter=None, count=0):
     """Lance la capture de paquets dans un thread séparé."""
@@ -108,6 +113,8 @@ def start(iface=None, filter=None, count=0, output=None):
         return {"error": "Une capture est déjà en cours."}
 
     sniffer_state["packets"] = []
+    sniffer_state["raw_packets"] = []
+    sniffer_state["pcap_output"] = output
     
     effective_iface = iface
     if not effective_iface:
@@ -136,20 +143,32 @@ def stop(session_dir=None):
         if sniffer_state["thread"]:
             sniffer_state["thread"].join(timeout=2)
     
+    saved_files = []
+    if sniffer_state["pcap_output"] and sniffer_state["raw_packets"]:
+        pcap_path = sniffer_state["pcap_output"]
+        pcap_dir = os.path.dirname(pcap_path)
+        if pcap_dir:
+            os.makedirs(pcap_dir, exist_ok=True)
+        wrpcap(pcap_path, sniffer_state["raw_packets"])
+        saved_files.append(pcap_path)
+
     if sniffer_state["packets"]:
         # Si aucun répertoire de session n'est fourni, on sauvegarde dans 'outputs' par défaut
         if session_dir:
+            os.makedirs(session_dir, exist_ok=True)
             output_file = os.path.join(session_dir, "sniffer_results.txt")
         else:
             # Comportement de repli pour garantir que les données ne sont pas perdues
+            os.makedirs("outputs", exist_ok=True)
             timestamp = time.strftime("%Y%m%d-%H%M%S")
-            output_file = f"outputs/sniff_{timestamp}.txt"
+            output_file = os.path.join("outputs", f"sniff_{timestamp}.txt")
         
         with open(output_file, "w", encoding='utf-8') as f:
             for packet_summary in sniffer_state["packets"]:
                 f.write(packet_summary + "\n")
+        saved_files.append(output_file)
         
-        return {"message": f"Capture arrêtée. Rapport sauvegardé : {output_file}"}
+        return {"message": f"Capture arrêtée. Rapport sauvegardé : {', '.join(saved_files)}"}
     
     return {"message": "Capture arrêtée. Aucun paquet capturé."}
 
@@ -157,5 +176,7 @@ def get_status():
     """Retourne les paquets capturés."""
     with sniffer_state["lock"]:
         packets = sniffer_state["packets"][:]
-        sniffer_state["packets"] = [] # Vider la liste après lecture
+        sniffer_state["packets"] = []
+    sniffer_state["raw_packets"] = []
+    sniffer_state["pcap_output"] = output # Vider la liste après lecture
     return {"running": sniffer_state["running"], "packets": packets}

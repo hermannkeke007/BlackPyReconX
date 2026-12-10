@@ -15,11 +15,14 @@
 # avec ce programme. Si non, voir <https://www.gnu.org/licenses/>.
 
 import os
+import re
+import html
 import json
 from datetime import datetime
 from fpdf import FPDF
-from jinja2 import Environment, FileSystemLoader
-import os
+from fpdf.enums import XPos, YPos
+from jinja2 import Environment, FileSystemLoader, select_autoescape
+from . import utils
 
 OUTPUTS_DIR = os.path.join(os.path.dirname(__file__), '..', 'outputs')
 
@@ -58,24 +61,24 @@ class PDF(FPDF):
 
         # Informations de l'entreprise
         self.set_font('Helvetica', 'B', 12)
-        self.cell(0, 6, self.config.get('company_name', 'Rapport de Sécurité'), 0, 1, 'R')
+        self.cell(0, 6, self.config.get('company_name', 'Rapport de Sécurité'), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align='R')
         self.set_font('Helvetica', '', 9)
-        self.cell(0, 6, self.config.get('direction', ''), 0, 1, 'R')
-        self.cell(0, 6, self.config.get('department', ''), 0, 1, 'R')
+        self.cell(0, 6, self.config.get('direction', ''), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align='R')
+        self.cell(0, 6, self.config.get('department', ''), border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align='R')
         self.ln(10)
 
     def footer(self):
         self.set_y(-20)
         self.set_font('Helvetica', 'I', 8)
         engineer_info = f"Rapport préparé par : {self.config.get('engineer_name', 'N/A')} | {self.config.get('engineer_email', 'N/A')}"
-        self.cell(0, 10, engineer_info, 0, 0, 'L')
+        self.cell(0, 10, engineer_info, border=0, new_x=XPos.RIGHT, new_y=YPos.TOP, align='L')
         self.set_y(-15)
-        self.cell(0, 10, f'Page {self.page_no()}', 0, 0, 'C')
+        self.cell(0, 10, f'Page {self.page_no()}', border=0, new_x=XPos.RIGHT, new_y=YPos.TOP, align='C')
 
     def chapter_title(self, title):
         self.set_font('Helvetica', 'B', 12)
         self.set_fill_color(220, 220, 220)
-        self.cell(0, 6, title, 0, 1, 'L', 1)
+        self.cell(0, 6, title, border=0, new_x=XPos.LMARGIN, new_y=YPos.NEXT, align='L', fill=True)
         self.ln(4)
 
     def chapter_body(self, body):
@@ -225,26 +228,34 @@ def generate_professional_report(data):
 
 def sanitize_filename(filename):
     """Nettoie une chaîne de caractères pour qu'elle soit un nom de fichier valide."""
-    return "".join(c for c in filename if c.isalnum() or c in ('.', '-')).rstrip()
+    if not filename:
+        return "global"
+    cleaned = "".join(c for c in str(filename) if c.isalnum() or c in ('.', '-', '_')).strip('._')
+    return cleaned or "global"
 
 def markdown_to_html(text):
-    """Convertit une syntaxe Markdown simple (**gras**) en HTML."""
-    text = text.replace('**', '<b>', 1) # Première occurrence devient <b>
-    text = text.replace('**', '</b>', 1) # Deuxième devient </b>
-    return text
+    """Échappe le HTML puis convertit la syntaxe Markdown (**gras**) en balises <b>."""
+    escaped = html.escape(text)
+    return re.sub(r'\*\*(.+?)\*\*', r'<b>\1</b>', escaped)
 
-def run(target, session_dir):
+def run(target, session_dir=None):
     """Génère le rapport final en consolidant les résultats d'une session spécifique."""
+    if session_dir is None:
+        session_dir = utils.get_current_session_dir()
+    os.makedirs(OUTPUTS_DIR, exist_ok=True)
+    os.makedirs(session_dir, exist_ok=True)
+
+    target_label = target or "global"
     print(f"[+] Génération du rapport final professionnel pour la session : {session_dir}...")
 
     start_time = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     timestamp_filename = datetime.now().strftime("%Y%m%d_%H%M%S")
     
     # Nettoyer le nom de la cible pour l'utiliser dans les noms de fichiers
-    safe_target_name = sanitize_filename(target)
+    safe_target_name = sanitize_filename(target_label)
 
     report_data = {
-        'target': target,
+        'target': target_label,
         'start_time': start_time,
         'osint_results': read_output_file('osint.txt', session_dir),
         'scan_results': read_output_file('scan_results.txt', session_dir),
@@ -312,15 +323,19 @@ def run(target, session_dir):
     create_pdf_report(report_data, report_pdf_filename)
     print(f"[+] Rapport PDF généré : {report_pdf_filename}")
 
-    # Appliquer la conversion Markdown pour le HTML
-    for key, value in report_data.items():
-        if isinstance(value, str):
-            report_data[key] = markdown_to_html(value)
+    # Préparer les données HTML de manière sécurisée (autoescape actif)
+    html_report_data = dict(report_data)
+    html_report_data['resume_executif_html'] = markdown_to_html(report_data['resume_executif'])
+    logo_path = report_data.get('logo_path')
+    html_report_data['logo_url'] = f"/static/assets/{os.path.basename(logo_path)}" if logo_path else ""
 
     # 3. Générer le rapport HTML
-    env = Environment(loader=FileSystemLoader(os.path.join(os.path.dirname(__file__), '..', 'templates')))
+    env = Environment(
+        loader=FileSystemLoader(os.path.join(os.path.dirname(__file__), '..', 'templates')),
+        autoescape=select_autoescape(['html', 'xml'])
+    )
     template = env.get_template('report_template.html')
-    html_content = template.render(report_data)
+    html_content = template.render(html_report_data)
     report_html_path = os.path.join(OUTPUTS_DIR, report_html_filename)
     with open(report_html_path, 'w', encoding='utf-8') as f:
         f.write(html_content)

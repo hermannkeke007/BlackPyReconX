@@ -20,8 +20,8 @@
 <body>
     <div class="container">
         <div class="header">
-            {% if logo_path %}
-                <img src="{{ logo_path }}" alt="Logo de l'entreprise">
+            {% if logo_url %}
+                <img src="{{ logo_url }}" alt="Logo de l'entreprise">
             {% endif %}
             <h1>{{ company_name or 'Rapport d\'Audit de Sécurité' }}</h1>
             <p>{{ direction }}</p>
@@ -29,7 +29,7 @@
         </div>
 
         <h2>Résumé Exécutif</h2>
-        <p>{{ resume_executif }}</p>
+        <p>{{ resume_executif_html | safe }}</p>
 
         <h2>Détail Technique des Vulnérabilités</h2>
         <pre>{{ detail_technique }}</pre>

@@ -34,3 +34,17 @@ def test_log_message_format(capsys):
     # On utilise une expression régulière pour cela.
     timestamp_pattern = r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}'
     assert re.search(timestamp_pattern, output) is not None
+
+
+def test_get_api_key_aliases(monkeypatch):
+    """Vérifie que get_api_key résout les alias canoniques (.env) et rétrocompatibles."""
+    monkeypatch.delenv('SHODAN_API_KEY', raising=False)
+    monkeypatch.delenv('SHODAN', raising=False)
+    assert utils.get_api_key('shodan') == ''
+
+    monkeypatch.setenv('SHODAN', 'legacy_key')
+    assert utils.get_api_key('shodan') == 'legacy_key'
+
+    monkeypatch.setenv('SHODAN_API_KEY', 'canonical_key')
+    assert utils.get_api_key('shodan') == 'canonical_key'
+    assert utils.get_api_key('SHODAN_API_KEY') == 'canonical_key'
